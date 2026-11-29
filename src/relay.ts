@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { Destination, Platform, parseDestination } from './config';
+import { Platform, parseDestination } from './config';
 import { PetitionAborted, Petitions } from './petitions';
 import { Reply, Transport, log, preview, sleep } from './transport';
 
@@ -141,10 +141,7 @@ export class Relay {
           protocolVersion: '2024-11-05',
           serverInfo: { name: 'im-relay', version: VERSION },
           capabilities: { tools: {} },
-          instructions:
-            'Human-in-the-loop bridge to a real person over an instant-messaging chat. ' +
-            `Each session may send at most ${MAX_MESSAGES_PER_MINUTE} messages per minute, ` +
-            'so combine updates rather than sending many small ones.',
+          instructions: 'Human-in-the-loop bridge to a real person over an instant-messaging chat.',
         });
       case 'ping':
         return respond({});
@@ -182,25 +179,14 @@ export class Relay {
     }
   }
 
-  private destination(session: Session): { dest: Destination; transport: Transport } {
-    if (!session.to) {
-      throw new Error(
-        'no destination configured: give this server "args": ["--to", "telegram:<chat_id>"] ' +
-          '(or slack:<channel_id>) in .mcp.json; without --to, DEFAULT_TO in the im-relay .env applies',
-      );
-    }
+  private async callTool(params: any, session: Session, signal: AbortSignal): Promise<ToolResult> {
+    const args = params?.arguments ?? {};
     const dest = parseDestination(session.to);
     const transport = this.transports[dest.platform];
     if (!transport) throw new Error(`${dest.platform} is not configured in the im-relay .env`);
-    return { dest, transport };
-  }
-
-  private async callTool(params: any, session: Session, signal: AbortSignal): Promise<ToolResult> {
-    const args = params?.arguments ?? {};
-    const { dest, transport } = this.destination(session);
     switch (params?.name) {
       case 'petition_majesty': {
-        const question = requireText(args, 'question', MAX_MESSAGE_CHARS, SHORTEN_MESSAGE);
+        const question = requireText(args, 'question', MAX_MESSAGE_CHARS);
         log(`${session.to}: petition ${preview(question)}`);
         const reply = await this.petitions.petition(
           session.id,
@@ -208,7 +194,7 @@ export class Relay {
           dest.chat,
           async () => {
             this.countMessage(session);
-            return delivered(transport.ask(dest.chat, question));
+            return transport.ask(dest.chat, question);
           },
           signal,
         );
@@ -217,28 +203,23 @@ export class Relay {
         return { text: reply.text, afterFlush: () => this.acknowledge(transport, reply) };
       }
       case 'report_to_majesty': {
-        const message = requireText(args, 'message', MAX_MESSAGE_CHARS, SHORTEN_MESSAGE);
+        const message = requireText(args, 'message', MAX_MESSAGE_CHARS);
         log(`${session.to}: report ${preview(message)}`);
         this.countMessage(session);
-        await delivered(transport.send(dest.chat, message));
+        await transport.send(dest.chat, message);
         return { text: REPORT_SENT };
       }
       case 'send_file': {
         const filePath = path.resolve(session.cwd, requireText(args, 'filePath'));
         const caption =
-          args.caption === undefined ? undefined : requireText(args, 'caption', MAX_CAPTION_CHARS, SHORTEN_CAPTION);
-        const stat = fs.statSync(filePath, { throwIfNoEntry: false });
-        if (!stat?.isFile()) throw new Error(`not a file: ${filePath}`);
-        if (stat.size === 0) throw new Error(`file is empty: ${filePath}`);
-        if (stat.size > MAX_FILE_BYTES) {
-          throw new Error(
-            `file is ${(stat.size / 1e6).toFixed(1)} MB, over the limit of ${MAX_FILE_BYTES / 1e6} MB. ` +
-              'Compress it or send a smaller part.',
-          );
+          args.caption === undefined ? undefined : requireText(args, 'caption', MAX_CAPTION_CHARS);
+        const { size } = fs.statSync(filePath);
+        if (size > MAX_FILE_BYTES) {
+          throw new Error(`file is ${(size / 1e6).toFixed(1)} MB, over the limit of ${MAX_FILE_BYTES / 1e6} MB`);
         }
         log(`${session.to}: file ${filePath}`);
         this.countMessage(session);
-        await delivered(transport.sendFile(dest.chat, filePath, caption));
+        await transport.sendFile(dest.chat, filePath, caption);
         return { text: 'File sent successfully' };
       }
       default:
@@ -250,11 +231,7 @@ export class Relay {
     const now = Date.now();
     const recent = (this.sentAt.get(session.id) ?? []).filter(at => now - at < 60_000);
     if (recent.length >= MAX_MESSAGES_PER_MINUTE) {
-      const wait = Math.ceil((60_000 - (now - recent[0])) / 1000);
-      throw new Error(
-        `too many messages: ${recent.length} in the last minute, limit ${MAX_MESSAGES_PER_MINUTE}. ` +
-          `Combine what you have into one message, or wait ${wait} s.`,
-      );
+      throw new Error(`too many messages: ${recent.length} in the last minute, limit ${MAX_MESSAGES_PER_MINUTE}`);
     }
     recent.push(now);
     this.sentAt.set(session.id, recent);
@@ -273,25 +250,12 @@ export class Relay {
   }
 }
 
-const SHORTEN_MESSAGE = 'Keep it short; put the details in a file and send it with send_file.';
-const SHORTEN_CAPTION = 'Keep it short; send longer text with report_to_majesty.';
-
-function requireText(args: Record<string, unknown>, name: string, maxChars = Infinity, hint = ''): string {
+function requireText(args: Record<string, unknown>, name: string, maxChars = Infinity): string {
   const value = args[name];
   if (typeof value !== 'string' || !value.trim()) throw new Error(`"${name}" must be a non-empty string`);
   const chars = [...value].length;
   if (chars > maxChars) {
-    throw new Error(`"${name}" is ${chars} characters, over the limit of ${maxChars}. ${hint}`);
+    throw new Error(`"${name}" is ${chars} characters, over the limit of ${maxChars}`);
   }
   return value;
-}
-
-// Puts the same prefix on every platform's failure; the platform's own
-// message follows for diagnosis.
-async function delivered<T>(sending: Promise<T>): Promise<T> {
-  try {
-    return await sending;
-  } catch (err) {
-    throw new Error(`delivery failed: ${(err as Error).message}`);
-  }
 }

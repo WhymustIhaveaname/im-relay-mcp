@@ -8,8 +8,6 @@ const RETRY_DELAY_MS = 5_000;
 interface ApiResponse<T> {
   ok: boolean;
   result?: T;
-  description?: string;
-  parameters?: { migrate_to_chat_id?: number };
 }
 
 interface Message {
@@ -56,13 +54,7 @@ export class Telegram implements Transport {
       signal: AbortSignal.timeout(timeoutMs),
     });
     const data = (await res.json()) as ApiResponse<T>;
-    if (!data.ok) {
-      const migrated = data.parameters?.migrate_to_chat_id;
-      throw new Error(
-        `telegram ${method}: ${data.description ?? res.status}` +
-          (migrated ? ` (the group became a supergroup; use telegram:${migrated})` : ''),
-      );
-    }
+    if (!data.ok) throw new Error(JSON.stringify(data));
     return data.result as T;
   }
 

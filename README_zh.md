@@ -19,7 +19,7 @@
 
 server instructions：
 
-> Human-in-the-loop bridge to a real person over an instant-messaging chat. Each session may send at most 5 messages per minute, so combine updates rather than sending many small ones.
+> Human-in-the-loop bridge to a real person over an instant-messaging chat.
 
 工具：
 
@@ -37,8 +37,8 @@ server instructions：
 超限的调用不会发出任何东西，而是返回类似这样的错误：
 
 ```
-"message" is 450 characters, over the limit of 400. Keep it short; put the details in a file and send it with send_file.
-too many messages: 5 in the last minute, limit 5. Combine what you have into one message, or wait 42 s.
+"message" is 450 characters, over the limit of 400
+too many messages: 5 in the last minute, limit 5
 ```
 
 ## 用户看到的

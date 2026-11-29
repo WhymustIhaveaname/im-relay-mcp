@@ -117,13 +117,6 @@ export class Slack implements Transport {
   }
 
   async acknowledge(chat: string, messageId: string): Promise<void> {
-    try {
-      await this.web.reactions.add({ channel: chat, timestamp: messageId, name: 'ok_hand' });
-    } catch (err) {
-      if ((err as { data?: { error?: string } }).data?.error === 'missing_scope') {
-        throw new Error('missing_scope: add reactions:write to the Slack app and reinstall it');
-      }
-      throw err;
-    }
+    await this.web.reactions.add({ channel: chat, timestamp: messageId, name: 'ok_hand' });
   }
 }

@@ -33,7 +33,7 @@ the agent needs the user to reply (waiting for the user's decision,
 
 Server instructions:
 
-> Human-in-the-loop bridge to a real person over an instant-messaging chat. Each session may send at most 5 messages per minute, so combine updates rather than sending many small ones.
+> Human-in-the-loop bridge to a real person over an instant-messaging chat.
 
 Tools:
 
@@ -51,8 +51,8 @@ Tools:
 A call over a limit sends nothing and returns an error such as:
 
 ```
-"message" is 450 characters, over the limit of 400. Keep it short; put the details in a file and send it with send_file.
-too many messages: 5 in the last minute, limit 5. Combine what you have into one message, or wait 42 s.
+"message" is 450 characters, over the limit of 400
+too many messages: 5 in the last minute, limit 5
 ```
 
 ## What the user sees

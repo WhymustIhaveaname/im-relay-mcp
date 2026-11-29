@@ -85,13 +85,6 @@ test('report and send_file go to the session destination; relative paths use the
   }
 });
 
-test('missing or unconfigured destinations are tool errors', async () => {
-  const relay = new Relay({ slack: new FakeTransport() }, limits);
-  const none = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), session('a', ''), alive());
-  assert.match(text(none), /no destination configured/);
-  const tg = await relay.handle(call(2, 'report_to_majesty', { message: 'x' }), session('a', 'telegram:1'), alive());
-  assert.match(text(tg), /telegram is not configured/);
-});
 
 test('a cancellation that overtakes its request still cancels it', async () => {
   const relay = new Relay({ slack: new FakeTransport() }, limits);
@@ -105,7 +98,6 @@ test('a cancellation that overtakes its request still cancels it', async () => {
 test('the same limits apply on every platform, checked before anything is sent', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'im-relay-test-'));
   try {
-    fs.writeFileSync(path.join(dir, 'empty.txt'), '');
     fs.writeFileSync(path.join(dir, 'ok.txt'), 'x');
     fs.writeFileSync(path.join(dir, 'big.bin'), '');
     fs.truncateSync(path.join(dir, 'big.bin'), 50_000_001);
@@ -122,7 +114,6 @@ test('the same limits apply on every platform, checked before anything is sent',
       assert.match(await errorOf('petition_majesty', { question: 'x'.repeat(401) }), /over the limit of 400/);
       assert.match(await errorOf('report_to_majesty', { message: '  \n' }), /non-empty/);
       assert.match(await errorOf('send_file', { filePath: 'ok.txt', caption: 'c'.repeat(101) }), /over the limit of 100/);
-      assert.match(await errorOf('send_file', { filePath: 'empty.txt' }), /file is empty/);
       assert.match(await errorOf('send_file', { filePath: 'big.bin' }), /50\.0 MB, over the limit of 50 MB/);
       assert.deepEqual(transport.sent, [], 'nothing was sent');
       const ok = await relay.handle(call(2, 'report_to_majesty', { message: '😀'.repeat(400) }), s, alive());
@@ -133,12 +124,20 @@ test('the same limits apply on every platform, checked before anything is sent',
   }
 });
 
-test('platform failures share one prefix', async () => {
+test('a missing or unconfigured destination fails the call, not the server', async () => {
+  const relay = new Relay({ slack: new FakeTransport() }, limits);
+  const none = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), session('a', ''), alive());
+  assert.match(text(none), /bad destination ""/);
+  const tg = await relay.handle(call(2, 'report_to_majesty', { message: 'x' }), session('a', 'telegram:1'), alive());
+  assert.match(text(tg), /telegram is not configured/);
+});
+
+test('platform errors reach the agent unchanged', async () => {
   const broken = new FakeTransport();
-  broken.send = async () => { throw new Error('telegram sendMessage: Bad Gateway'); };
+  broken.send = async () => { throw new Error('{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}'); };
   const relay = new Relay({ telegram: broken }, limits);
   const outcome = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), session('a', 'telegram:42'), alive());
-  assert.equal(text(outcome), 'delivery failed: telegram sendMessage: Bad Gateway');
+  assert.equal(text(outcome), '{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}');
 });
 
 test('tool descriptions state the limits', async () => {
