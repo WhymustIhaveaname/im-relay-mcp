@@ -43,9 +43,9 @@ too many messages: 5 in the last minute, limit 5
 
 ## 用户看到的
 
-汇报以普通消息的形式发到 chat 里。
+汇报就是一条普通消息。
 
-问题发出时以 `#needs_reply` 开头，后面是问题正文。只有回复这条消息才算作答：Telegram 上用 **Reply**，Slack 上在这条消息的 **thread** 里回复。chat 里的任何人都可以作答，这样圣人不在时别人也能代为处理。其他消息一律忽略。agent 拿到用户的回复后，该回复上会出现 👌。
+问题以 `#needs_reply` 开头。只有回复这条消息才算作答：Telegram 上用 **Reply**，Slack 上在这条消息的 **thread** 里回复。chat 里的任何人都可以作答，这样圣人不在时别人也能代为处理。其他消息一律忽略。agent 拿到用户的回复后，这条回复上会出现 👌。
 
 ## 安装
 
@@ -126,13 +126,13 @@ Socket Mode 不需要公网 URL。
 
 ## 运行方式
 
-每个 agent session 各自启动一个 `bin/im-relay`，它把请求转发给本安装唯一的共享 daemon，首次使用时自动启动。只有 daemon 与 bot 通信：Telegram 每个 bot token 只允许一个轮询者，Slack 会把事件分散到所有打开的 Socket Mode 连接上，若每个 session 各连一条，回复就会丢失。
+每个 agent session 各自启动一个 `bin/im-relay`，由它把请求转给共享的 daemon；daemon 没在运行时会自动拉起。只有 daemon 与 bot 通信：Telegram 每个 bot token 只允许一个轮询者，Slack 会把事件分散到所有打开的 Socket Mode 连接上，若每个 session 各连一条，回复就会丢失。
 
 - session 通过 `run/daemon.sock` 连接 daemon；`run/` 只有所有者能访问。
 - 日志：安装目录下的 `daemon.log`。
-- 修改 `.env` 会让 daemon 退出，下一个请求会以新设置重新启动它。daemon 退出时，尚未回复的 petition 会丢失。
+- 修改 `.env` 会让 daemon 退出，下一个请求会用新设置把它拉起来。daemon 退出时，尚未回复的 petition 会丢失。
 - `bin/im-relay stop` 手动停止 daemon，例如在 `npm run build` 之后。
 
 ## 致谢
 
-起点是 [qpd-v/mcp-communicator-telegram](https://github.com/qpd-v/mcp-communicator-telegram)（ISC）。
+基于 [qpd-v/mcp-communicator-telegram](https://github.com/qpd-v/mcp-communicator-telegram)（ISC）改写。

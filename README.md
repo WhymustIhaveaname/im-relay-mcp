@@ -57,13 +57,13 @@ too many messages: 5 in the last minute, limit 5
 
 ## What the user sees
 
-A report arrives as an ordinary message.
+A report is an ordinary message.
 
-A question is posted as `#needs_reply` followed by the text. Only a reply to
-that message answers it: Telegram's **Reply**, or a reply in the message's
-**thread** on Slack. Anyone in the chat may answer, so others can handle
-questions while the user is away. Other messages are ignored. Once the agent
-has the user's reply, that reply gets a 👌.
+A question starts with `#needs_reply`. Only a reply to that message answers
+it: Telegram's **Reply**, or a reply in the message's **thread** on Slack.
+Anyone in the chat may answer, so others can handle questions while the user
+is away. Other messages are ignored. Once the agent has the user's reply, that
+reply gets a 👌.
 
 ## Setup
 
