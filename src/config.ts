@@ -21,6 +21,7 @@ export interface Config {
   defaultTo?: string;
   maxPendingPerSession: number;
   petitionTimeoutMs: number;
+  rememberMessagesDays: number;
 }
 
 export function parseConfig(env: Record<string, string | undefined>): Config {
@@ -32,6 +33,7 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     defaultTo: get('DEFAULT_TO'),
     maxPendingPerSession: parseLimit(get('MAX_PENDING_PETITIONS_PER_SESSION')),
     petitionTimeoutMs: parseTimeout(get('PETITION_TIMEOUT_MS')),
+    rememberMessagesDays: parseDays(get('REMEMBER_MESSAGES_DAYS')),
   };
   if (Boolean(config.slackBotToken) !== Boolean(config.slackAppToken)) {
     throw new Error('Slack needs both SLACK_BOT_TOKEN and SLACK_APP_TOKEN');
@@ -62,6 +64,13 @@ function parseTimeout(raw: string | undefined): number {
   if (!/^\d+$/.test(raw) || Number(raw) > MAX_TIMEOUT_MS) {
     throw new Error(`PETITION_TIMEOUT_MS must be an integer from 0 to ${MAX_TIMEOUT_MS} (ms), or "off"`);
   }
+  return Number(raw);
+}
+
+// How long replies to a sent message still reach the session that sent it.
+function parseDays(raw: string | undefined): number {
+  if (!raw) return 7;
+  if (!/^\d+$/.test(raw)) throw new Error('REMEMBER_MESSAGES_DAYS must be a nonnegative integer');
   return Number(raw);
 }
 

@@ -25,7 +25,7 @@ let telegram: Telegram | undefined;
 let slack: Slack | undefined;
 const transports: { telegram?: Transport; slack?: Transport } = {};
 fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 });
-const relay = new Relay(transports, { ...config, store: new Store(DB_FILE) });
+const relay = new Relay(transports, { ...config, store: new Store(DB_FILE, config.rememberMessagesDays) });
 
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {

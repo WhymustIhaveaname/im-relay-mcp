@@ -16,6 +16,8 @@ test('limits default to unlimited petitions and a 24h timeout', () => {
   assert.equal(config.petitionTimeoutMs, 24 * 60 * 60 * 1000);
   assert.equal(parseConfig({ PETITION_TIMEOUT_MS: 'off' }).petitionTimeoutMs, 0);
   assert.equal(parseConfig({ MAX_PENDING_PETITIONS_PER_SESSION: '1' }).maxPendingPerSession, 1);
+  assert.equal(config.rememberMessagesDays, 7);
+  assert.equal(parseConfig({ REMEMBER_MESSAGES_DAYS: '30' }).rememberMessagesDays, 30);
   assert.throws(() => parseConfig({ MAX_PENDING_PETITIONS_PER_SESSION: '-1' }));
 });
 

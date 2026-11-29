@@ -17,7 +17,7 @@ class FakeTransport {
   async react(chat, messageId, reaction) { this.reactions.push({ chat, messageId, reaction }); }
 }
 
-const limits = () => ({ maxPendingPerSession: Infinity, petitionTimeoutMs: 0, store: new Store(':memory:'), inboxWaitMs: 50 });
+const limits = () => ({ maxPendingPerSession: Infinity, petitionTimeoutMs: 0, store: new Store(':memory:', 7), inboxWaitMs: 50 });
 const session = (id, to = 'slack:D1', cwd = '/') => ({ id, to, cwd });
 const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
 const alive = () => new AbortController().signal;
@@ -191,7 +191,7 @@ test('the first reply answers a waiting petition, later ones go to the session',
 
 test('replies to messages that are not ours, or older than a week, are ignored', async () => {
   const slack = new FakeTransport();
-  const store = new Store(':memory:');
+  const store = new Store(':memory:', 7);
   const relay = new Relay({ slack }, { ...limits(), store });
   const realNow = Date.now;
   try {
