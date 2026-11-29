@@ -4,47 +4,48 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Relay } = require('../build/relay.js');
+const { Store } = require('../build/store.js');
 
 class FakeTransport {
   constructor() {
     this.sent = [];
-    this.acked = [];
+    this.reactions = [];
   }
-  async send(chat, text) { this.sent.push({ chat, text }); }
+  async send(chat, text) { this.sent.push({ chat, text }); return `m${this.sent.length}`; }
   async ask(chat, text) { this.sent.push({ chat, text }); return `q${this.sent.length}`; }
-  async sendFile(chat, filePath, caption) { this.sent.push({ chat, filePath, caption }); }
-  async acknowledge(chat, messageId) { this.acked.push({ chat, messageId }); }
+  async sendFile(chat, filePath, caption) { this.sent.push({ chat, filePath, caption }); return `f${this.sent.length}`; }
+  async react(chat, messageId, reaction) { this.reactions.push({ chat, messageId, reaction }); }
 }
 
-const limits = { maxPendingPerSession: Infinity, petitionTimeoutMs: 0 };
+const limits = () => ({ maxPendingPerSession: Infinity, petitionTimeoutMs: 0, store: new Store(':memory:'), inboxWaitMs: 50 });
 const session = (id, to = 'slack:D1', cwd = '/') => ({ id, to, cwd });
 const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
 const alive = () => new AbortController().signal;
 const text = outcome => outcome.response.result.content[0].text;
 
 test('lists exactly the three tools', async () => {
-  const relay = new Relay({}, limits);
+  const relay = new Relay({}, limits());
   const outcome = await relay.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, session('a'), alive());
   assert.deepEqual(outcome.response.result.tools.map(t => t.name), ['report_to_majesty', 'petition_majesty', 'send_file']);
 });
 
 test('petition: the reply comes back, and is acknowledged only after the flush', async () => {
   const slack = new FakeTransport();
-  const relay = new Relay({ slack }, limits);
+  const relay = new Relay({ slack }, limits());
   const pending = relay.handle(call(1, 'petition_majesty', { question: 'go?' }), session('a'), alive());
   await new Promise(setImmediate);
   assert.deepEqual(slack.sent, [{ chat: 'D1', text: 'go?' }]);
   relay.replyHandler('slack')({ chat: 'D1', questionId: 'q1', messageId: 'r1', text: 'go' });
   const outcome = await pending;
   assert.equal(text(outcome), 'go');
-  assert.deepEqual(slack.acked, []);
+  assert.deepEqual(slack.reactions, []);
   await outcome.afterFlush();
-  assert.deepEqual(slack.acked, [{ chat: 'D1', messageId: 'r1' }]);
+  assert.deepEqual(slack.reactions, [{ chat: 'D1', messageId: 'r1', reaction: 'received' }]);
 });
 
 test('a reply in another chat does not answer the petition', async () => {
   const slack = new FakeTransport();
-  const relay = new Relay({ slack }, limits);
+  const relay = new Relay({ slack }, limits());
   void relay.handle(call(1, 'petition_majesty', { question: 'go?' }), session('a'), alive());
   await new Promise(setImmediate);
   relay.replyHandler('slack')({ chat: 'D2', questionId: 'q1', messageId: 'r1', text: 'go' });
@@ -53,7 +54,7 @@ test('a reply in another chat does not answer the petition', async () => {
 
 test('cancelling request 1 of one session leaves request 1 of another alone', async () => {
   const slack = new FakeTransport();
-  const relay = new Relay({ slack }, limits);
+  const relay = new Relay({ slack }, limits());
   const a = relay.handle(call(1, 'petition_majesty', { question: 'a?' }), session('a'), alive());
   void relay.handle(call(1, 'petition_majesty', { question: 'b?' }), session('b'), alive());
   await new Promise(setImmediate);
@@ -67,7 +68,7 @@ test('cancelling request 1 of one session leaves request 1 of another alone', as
 
 test('report and send_file go to the session destination; relative paths use the session cwd', async () => {
   const telegram = new FakeTransport();
-  const relay = new Relay({ telegram }, limits);
+  const relay = new Relay({ telegram }, limits());
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'im-relay-test-'));
   try {
     fs.writeFileSync(path.join(dir, 'plot.png'), 'x');
@@ -93,7 +94,7 @@ test('the same limits apply on every platform, checked before anything is sent',
     fs.truncateSync(path.join(dir, 'big.bin'), 50_000_001);
     for (const to of ['telegram:42', 'slack:D1']) {
       const transport = new FakeTransport();
-      const relay = new Relay({ telegram: transport, slack: transport }, limits);
+      const relay = new Relay({ telegram: transport, slack: transport }, limits());
       const s = session('a', to, dir);
       const errorOf = async (name, args) => {
         const outcome = await relay.handle(call(1, name, args), s, alive());
@@ -115,7 +116,7 @@ test('the same limits apply on every platform, checked before anything is sent',
 });
 
 test('a missing or unconfigured destination fails the call, not the server', async () => {
-  const relay = new Relay({ slack: new FakeTransport() }, limits);
+  const relay = new Relay({ slack: new FakeTransport() }, limits());
   const none = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), session('a', ''), alive());
   assert.match(text(none), /bad destination ""/);
   const tg = await relay.handle(call(2, 'report_to_majesty', { message: 'x' }), session('a', 'telegram:1'), alive());
@@ -125,13 +126,13 @@ test('a missing or unconfigured destination fails the call, not the server', asy
 test('platform errors reach the agent unchanged', async () => {
   const broken = new FakeTransport();
   broken.send = async () => { throw new Error('{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}'); };
-  const relay = new Relay({ telegram: broken }, limits);
+  const relay = new Relay({ telegram: broken }, limits());
   const outcome = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), session('a', 'telegram:42'), alive());
   assert.equal(text(outcome), '{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}');
 });
 
 test('tool descriptions state the limits', async () => {
-  const relay = new Relay({}, limits);
+  const relay = new Relay({}, limits());
   const outcome = await relay.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, session('a'), alive());
   const described = JSON.stringify(outcome.response.result.tools);
   assert.match(described, /max 400 characters/);
@@ -141,7 +142,7 @@ test('tool descriptions state the limits', async () => {
 
 test('one session may send 5 messages a minute, of any kind', async () => {
   const slack = new FakeTransport();
-  const relay = new Relay({ slack }, limits);
+  const relay = new Relay({ slack }, limits());
   for (let i = 1; i <= 5; i++) {
     const outcome = await relay.handle(call(i, 'report_to_majesty', { message: `m${i}` }), session('a'), alive());
     assert.notEqual(outcome.response.result.isError, true);
@@ -152,4 +153,55 @@ test('one session may send 5 messages a minute, of any kind', async () => {
   const other = await relay.handle(call(1, 'report_to_majesty', { message: 'b' }), session('b'), alive());
   assert.notEqual(other.response.result.isError, true, 'other sessions are unaffected');
   assert.equal(slack.sent.length, 6);
+});
+
+test('a reply to any of our messages goes to the session that sent it', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, limits());
+  await relay.handle(call(1, 'report_to_majesty', { message: 'done' }), session('a'), alive());
+  const listening = relay.nextReply(session('a'), alive());
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'm1', messageId: 'r1', text: 'now do B' });
+  const outcome = await listening;
+  assert.deepEqual(outcome.response, { text: 'now do B' });
+  assert.deepEqual(slack.reactions, [], 'not before the session has it');
+  await outcome.afterFlush();
+  assert.deepEqual(slack.reactions, [{ chat: 'D1', messageId: 'r1', reaction: 'received' }]);
+});
+
+test('a reply for a session that is not running gets the gone reaction', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, limits());
+  await relay.handle(call(1, 'report_to_majesty', { message: 'done' }), session('a'), alive());
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'm1', messageId: 'r1', text: 'hello?' });
+  await new Promise(r => setTimeout(r, 200));
+  assert.deepEqual(slack.reactions, [{ chat: 'D1', messageId: 'r1', reaction: 'gone' }]);
+});
+
+test('the first reply answers a waiting petition, later ones go to the session', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, limits());
+  const petition = relay.handle(call(1, 'petition_majesty', { question: 'A or B?' }), session('a'), alive());
+  await new Promise(setImmediate);
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'q1', messageId: 'r1', text: 'A' });
+  assert.equal(text(await petition), 'A');
+  const listening = relay.nextReply(session('a'), alive());
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'q1', messageId: 'r2', text: 'actually B' });
+  assert.deepEqual((await listening).response, { text: 'actually B' });
+});
+
+test('replies to messages that are not ours, or older than a week, are ignored', async () => {
+  const slack = new FakeTransport();
+  const store = new Store(':memory:');
+  const relay = new Relay({ slack }, { ...limits(), store });
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() - 8 * 24 * 60 * 60 * 1000;
+    await relay.handle(call(1, 'report_to_majesty', { message: 'old' }), session('a'), alive());
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(store.sessionOf('slack', 'D1', 'm1'), undefined);
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'x9', messageId: 'r1', text: 'hi' });
+  await new Promise(r => setTimeout(r, 100));
+  assert.deepEqual(slack.reactions, []);
 });

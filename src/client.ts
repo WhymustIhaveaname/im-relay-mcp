@@ -7,6 +7,7 @@ import { spawn } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
+import * as net from 'net';
 import * as path from 'path';
 import * as readline from 'readline';
 import { LOG_FILE, PACKAGE_ROOT, SOCKET_FILE, loadConfig } from './config';
@@ -22,7 +23,8 @@ const to = toFlag >= 0 ? argv[toFlag + 1] ?? '' : config.defaultTo ?? '';
 
 const headers = {
   'Content-Type': 'application/json',
-  'X-Relay-Session': crypto.randomUUID(),
+  // Claude Code's own session id, so replies can still find a resumed session.
+  'X-Relay-Session': process.env.CLAUDE_CODE_SESSION_ID ?? crypto.randomUUID(),
   'X-Relay-To': encodeURIComponent(to),
   'X-Relay-Cwd': encodeURIComponent(process.cwd()),
 };
@@ -57,7 +59,7 @@ function spawnDaemon(): void {
   if (Date.now() - lastSpawn < SPAWN_WAIT_MS) return;
   lastSpawn = Date.now();
   const logFd = fs.openSync(LOG_FILE, 'a', 0o600);
-  spawn(process.execPath, [path.join(__dirname, 'daemon.js')], {
+  spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(__dirname, 'daemon.js')], {
     cwd: PACKAGE_ROOT,
     detached: true,
     stdio: ['ignore', logFd, logFd],
@@ -105,6 +107,30 @@ async function forward(line: string): Promise<void> {
   }
 }
 
+// Replies to this session's messages come back here and go into the
+// session's inbox. Written by the session's own child process, they are
+// delivered even when the session bypasses permission prompts.
+async function relayReplies(inbox: string): Promise<void> {
+  for (;;) {
+    try {
+      const res = await postToDaemon('/inbox', '');
+      if (res.status === 200) await tellSession(inbox, JSON.parse(res.body).text);
+    } catch (err) {
+      console.error(`im-relay: ${(err as Error).message}`);
+      await sleep(1_000);
+    }
+  }
+}
+
+function tellSession(inbox: string, text: string): Promise<void> {
+  const content = `<cross-session-message from-name="Your Majesty">\n${text}\n</cross-session-message>`;
+  const message = { type: 'user', message: { role: 'user', content }, priority: 'next', msg_id: crypto.randomUUID() };
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(inbox, () => socket.end(`${JSON.stringify(message)}\n`, resolve));
+    socket.on('error', reject);
+  });
+}
+
 async function stop(): Promise<void> {
   try {
     const res = await post('/stop', '');
@@ -118,6 +144,8 @@ async function stop(): Promise<void> {
 if (argv[0] === 'stop') {
   void stop();
 } else {
+  const inbox = process.env.CLAUDE_CODE_MESSAGING_SOCKET;
+  if (inbox) void relayReplies(inbox);
   const lines = readline.createInterface({ input: process.stdin });
   lines.on('line', line => {
     if (line.trim()) void forward(line);

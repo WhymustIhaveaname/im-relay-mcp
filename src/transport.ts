@@ -1,20 +1,23 @@
 // What the relay needs from a chat platform. `chat` is the platform's own id
-// for a conversation: a Telegram chat id or a Slack channel id.
+// for a conversation: a Telegram chat id or a Slack channel id. Sending
+// returns the id of the posted message, which replies are matched against.
 export interface Transport {
-  send(chat: string, text: string): Promise<void>;
-  // Posts a question and returns the id of the posted message; replies are
-  // matched against that id.
+  send(chat: string, text: string): Promise<string>;
   ask(chat: string, text: string): Promise<string>;
-  sendFile(chat: string, filePath: string, caption?: string): Promise<void>;
-  // Marks a reply as received.
-  acknowledge(chat: string, messageId: string): Promise<void>;
+  // Undefined when the platform does not say which message carries the file.
+  sendFile(chat: string, filePath: string, caption?: string): Promise<string | undefined>;
+  react(chat: string, messageId: string, reaction: Reaction): Promise<void>;
 }
+
+// 'received': the agent has the reply. 'gone': the agent it was for is no
+// longer running.
+export type Reaction = 'received' | 'gone';
 
 export interface Reply {
   chat: string;
-  // Id of the question message this replies to.
+  // Id of the message this replies to.
   questionId: string;
-  // Id of the reply message itself, for acknowledge().
+  // Id of the reply message itself, for react().
   messageId: string;
   text: string;
 }

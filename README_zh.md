@@ -41,11 +41,21 @@ server instructions：
 too many messages: 5 in the last minute, limit 5
 ```
 
+不是用来回答等待中问题的回复，会按 Claude Code 显示"其他 session 发来的消息"的方式出现在 session 里，其中 im-relay 写入的部分是：
+
+```
+<cross-session-message from-name="Your Majesty">
+回复的内容
+</cross-session-message>
+```
+
 ## 用户看到的
 
 汇报就是一条普通消息。
 
-问题以 `#needs_reply` 开头。只有回复这条消息才算作答：Telegram 上用 **Reply**，Slack 上在这条消息的 **thread** 里回复。chat 里的任何人都可以作答，这样圣人不在时别人也能代为处理。其他消息一律忽略。agent 拿到用户的回复后，这条回复上会出现 👌。
+问题以 `#needs_reply` 开头。只有回复这条消息才算作答：Telegram 上用 **Reply**，Slack 上在这条消息的 **thread** 里回复。chat 里的任何人都可以作答，这样圣人不在时别人也能代为处理。agent 拿到用户的回复后，这条回复上会出现 👌。
+
+回复 bot 的其他消息（汇报、文件、已经答过的问题），回复会送给当初发出那条消息的 agent session，session 空闲时也会被唤醒。session 收到后回复上出现 👌；那个 session 已经不在了则出现 👻。超过一周的消息不再记得，不是回复的消息一律忽略。
 
 ## 安装
 
@@ -129,8 +139,9 @@ Socket Mode 不需要公网 URL。
 每个 agent session 各自启动一个 `bin/im-relay`，由它把请求转给共享的 daemon；daemon 没在运行时会自动拉起。只有 daemon 与 bot 通信：Telegram 每个 bot token 只允许一个轮询者，Slack 会把事件分散到所有打开的 Socket Mode 连接上，若每个 session 各连一条，回复就会丢失。
 
 - session 通过 `run/daemon.sock` 连接 daemon；`run/` 只有所有者能访问。
+- `run/relay.db` 记录每条消息是哪个 session 发的，保留一周。
 - 日志：安装目录下的 `daemon.log`。
-- 修改 `.env` 会让 daemon 退出，下一个请求会用新设置把它拉起来。daemon 退出时，尚未回复的 petition 会丢失。
+- 修改 `.env` 会让 daemon 退出，下一个请求会用新设置把它拉起来。daemon 退出时，尚未回复的 petition 会丢失；daemon 不在运行期间发的回复也收不到。
 - `bin/im-relay stop` 手动停止 daemon，例如在 `npm run build` 之后。
 
 ## 致谢

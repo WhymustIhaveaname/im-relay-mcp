@@ -2,7 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Platform, parseDestination } from './config';
 import { PetitionAborted, Petitions } from './petitions';
-import { Reply, Transport, log, preview, sleep } from './transport';
+import type { Store } from './store';
+import { Reaction, Reply, Transport, log, preview, sleep } from './transport';
 
 const VERSION: string = require('../package.json').version;
 
@@ -16,6 +17,9 @@ const MAX_CAPTION_CHARS = 100;
 const MAX_FILE_BYTES = 50_000_000;
 // Messages of all kinds one session may send per minute.
 const MAX_MESSAGES_PER_MINUTE = 5;
+// How long a reply waits for its session to be listening before it counts
+// the session as gone. A live session is back within milliseconds.
+const INBOX_WAIT_MS = 5_000;
 
 // One MCP client session, as described by the stdio client's headers.
 export interface Session {
@@ -83,6 +87,12 @@ const REPORT_SENT =
   'Notification sent successfully. This is a one-way channel — you will NOT receive a reply ' +
   'from Your Majesty through this tool. If you need a response, use petition_majesty instead.';
 
+interface InboxItem {
+  text: string;
+  // Runs once the reply has been handed to the session's client.
+  delivered: () => Promise<void>;
+}
+
 interface ToolResult {
   text: string;
   afterFlush?: () => Promise<void>;
@@ -95,19 +105,62 @@ export class Relay {
   private readonly cancellers = new Map<string, AbortController>();
   // When each session sent its recent messages, for the rate limit.
   private readonly sentAt = new Map<string, number[]>();
+  // Sessions listening for replies to their messages, by session id.
+  private readonly listeners = new Map<string, (reply: InboxItem | null) => void>();
+  private readonly store: Store;
+  private readonly inboxWaitMs: number;
 
   constructor(
     private readonly transports: Partial<Record<Platform, Transport>>,
-    limits: { maxPendingPerSession: number; petitionTimeoutMs: number },
+    options: { maxPendingPerSession: number; petitionTimeoutMs: number; store: Store; inboxWaitMs?: number },
   ) {
-    this.petitions = new Petitions(limits.maxPendingPerSession, limits.petitionTimeoutMs);
+    this.petitions = new Petitions(options.maxPendingPerSession, options.petitionTimeoutMs);
+    this.store = options.store;
+    this.inboxWaitMs = options.inboxWaitMs ?? INBOX_WAIT_MS;
   }
 
+  // A reply answers the petition it replies to if one is waiting; otherwise
+  // it goes to whichever session sent the message it replies to.
   replyHandler(platform: Platform): (reply: Reply) => void {
     return reply => {
-      const matched = this.petitions.deliver(platform, reply);
-      log(`${platform}: reply ${preview(reply.text)} ${matched ? 'answers a petition' : 'matches no pending petition; ignored'}`);
+      if (this.petitions.deliver(platform, reply)) {
+        log(`${platform}: reply ${preview(reply.text)} answers a petition`);
+        return;
+      }
+      const session = this.store.sessionOf(platform, reply.chat, reply.questionId);
+      if (!session) {
+        log(`${platform}: reply ${preview(reply.text)} is to no message of ours; ignored`);
+        return;
+      }
+      log(`${platform}: reply ${preview(reply.text)} goes to session ${session}`);
+      void this.forward(this.transports[platform]!, reply, session);
     };
+  }
+
+  private async forward(transport: Transport, reply: Reply, session: string): Promise<void> {
+    const deadline = Date.now() + this.inboxWaitMs;
+    while (!this.listeners.has(session) && Date.now() < deadline) await sleep(100);
+    const listener = this.listeners.get(session);
+    if (!listener) {
+      log(`session ${session} is not running; the reply was not delivered`);
+      await this.react(transport, reply, 'gone');
+      return;
+    }
+    this.listeners.delete(session);
+    listener({ text: reply.text, delivered: () => this.react(transport, reply, 'received') });
+  }
+
+  // Answers a session's long-lived request for the next reply meant for it.
+  // The session's own client hands the reply to the agent.
+  async nextReply(session: Session, clientGone: AbortSignal): Promise<Outcome | null> {
+    const item = await new Promise<InboxItem | null>(resolve => {
+      this.listeners.set(session.id, resolve);
+      clientGone.addEventListener('abort', () => {
+        if (this.listeners.get(session.id) === resolve) this.listeners.delete(session.id);
+        resolve(null);
+      }, { once: true });
+    });
+    return item && { response: { text: item.text }, afterFlush: item.delivered };
   }
 
   // Returns null for JSON-RPC notifications, which get no response.
@@ -172,7 +225,7 @@ export class Relay {
         const message = requireText(args, 'message', MAX_MESSAGE_CHARS);
         log(`${session.to}: report ${preview(message)}`);
         this.countMessage(session);
-        await transport.send(dest.chat, message);
+        this.store.record(dest.platform, dest.chat, await transport.send(dest.chat, message), session.id);
         return { text: REPORT_SENT };
       }
       case 'petition_majesty': {
@@ -184,13 +237,15 @@ export class Relay {
           dest.chat,
           async () => {
             this.countMessage(session);
-            return transport.ask(dest.chat, question);
+            const id = await transport.ask(dest.chat, question);
+            this.store.record(dest.platform, dest.chat, id, session.id);
+            return id;
           },
           signal,
         );
         // The 👌 promises the agent has the reply, so it must not appear before
         // the response is flushed.
-        return { text: reply.text, afterFlush: () => this.acknowledge(transport, reply) };
+        return { text: reply.text, afterFlush: () => this.react(transport, reply, 'received') };
       }
       case 'send_file': {
         const filePath = path.resolve(session.cwd, requireText(args, 'filePath'));
@@ -202,7 +257,8 @@ export class Relay {
         }
         log(`${session.to}: file ${filePath}`);
         this.countMessage(session);
-        await transport.sendFile(dest.chat, filePath, caption);
+        const id = await transport.sendFile(dest.chat, filePath, caption);
+        if (id) this.store.record(dest.platform, dest.chat, id, session.id);
         return { text: 'File sent successfully' };
       }
       default:
@@ -220,13 +276,13 @@ export class Relay {
     this.sentAt.set(session.id, recent);
   }
 
-  private async acknowledge(transport: Transport, reply: Reply): Promise<void> {
+  private async react(transport: Transport, reply: Reply, reaction: Reaction): Promise<void> {
     for (let attempt = 1; attempt <= ACK_ATTEMPTS; attempt++) {
       try {
-        await transport.acknowledge(reply.chat, reply.messageId);
+        await transport.react(reply.chat, reply.messageId, reaction);
         return;
       } catch (err) {
-        log(`acknowledging reply failed (attempt ${attempt}/${ACK_ATTEMPTS}): ${(err as Error).message}`);
+        log(`reacting to a reply failed (attempt ${attempt}/${ACK_ATTEMPTS}): ${(err as Error).message}`);
         if (attempt < ACK_ATTEMPTS) await sleep(ACK_RETRY_DELAY_MS);
       }
     }

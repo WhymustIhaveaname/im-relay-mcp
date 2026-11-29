@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { ATTACHMENT_NOTE, QUESTION_TAG, Reply, ReplyHandler, Transport, log, sleep } from './transport';
+import { ATTACHMENT_NOTE, QUESTION_TAG, Reaction, Reply, ReplyHandler, Transport, log, sleep } from './transport';
 
 const POLL_TIMEOUT_S = 30;
 const RETRY_DELAY_MS = 5_000;
@@ -100,8 +100,9 @@ export class Telegram implements Transport {
     }
   }
 
-  async send(chat: string, text: string): Promise<void> {
-    await this.call('sendMessage', { chat_id: chat, text });
+  async send(chat: string, text: string): Promise<string> {
+    const message = await this.call<Message>('sendMessage', { chat_id: chat, text });
+    return String(message.message_id);
   }
 
   async ask(chat: string, text: string): Promise<string> {
@@ -113,21 +114,22 @@ export class Telegram implements Transport {
     return String(message.message_id);
   }
 
-  async sendFile(chat: string, filePath: string, caption?: string): Promise<void> {
+  async sendFile(chat: string, filePath: string, caption?: string): Promise<string> {
     const form = new FormData();
     form.append('chat_id', chat);
     // octet-stream keeps Telegram from turning images into photos or GIFs into animations.
     const blob = await fs.openAsBlob(filePath, { type: 'application/octet-stream' });
     form.append('document', blob, path.basename(filePath));
     if (caption) form.append('caption', caption);
-    await this.call('sendDocument', form, 10 * 60_000);
+    const message = await this.call<Message>('sendDocument', form, 10 * 60_000);
+    return String(message.message_id);
   }
 
-  async acknowledge(chat: string, messageId: string): Promise<void> {
+  async react(chat: string, messageId: string, reaction: Reaction): Promise<void> {
     await this.call('setMessageReaction', {
       chat_id: chat,
       message_id: Number(messageId),
-      reaction: [{ type: 'emoji', emoji: '👌' }],
+      reaction: [{ type: 'emoji', emoji: reaction === 'received' ? '👌' : '👻' }],
     });
   }
 }

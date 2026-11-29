@@ -5,9 +5,10 @@ import * as dns from 'dns';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as net from 'net';
-import { ENV_FILE, RUN_DIR, SOCKET_FILE, loadConfig, lockName } from './config';
+import { DB_FILE, ENV_FILE, RUN_DIR, SOCKET_FILE, loadConfig, lockName } from './config';
 import { PetitionAborted } from './petitions';
-import { Relay, Session } from './relay';
+import { Outcome, Relay, Session } from './relay';
+import { Store } from './store';
 import { Slack } from './slack';
 import { Telegram } from './telegram';
 import { Transport, log } from './transport';
@@ -23,7 +24,8 @@ const config = loadConfig();
 let telegram: Telegram | undefined;
 let slack: Slack | undefined;
 const transports: { telegram?: Transport; slack?: Transport } = {};
-const relay = new Relay(transports, config);
+fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 });
+const relay = new Relay(transports, { ...config, store: new Store(DB_FILE) });
 
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -40,17 +42,8 @@ async function serve(req: http.IncomingMessage, res: http.ServerResponse): Promi
     res.end(() => shutdown('stop requested'));
     return;
   }
-  if (req.method !== 'POST' || req.url !== '/mcp') {
+  if (req.method !== 'POST' || (req.url !== '/mcp' && req.url !== '/inbox')) {
     res.writeHead(404).end();
-    return;
-  }
-
-  let request: any;
-  try {
-    request = JSON.parse(await readBody(req));
-  } catch {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
     return;
   }
 
@@ -70,11 +63,24 @@ async function serve(req: http.IncomingMessage, res: http.ServerResponse): Promi
     }
   });
 
-  const outcome = await relay.handle(request, session, clientGone.signal);
+  let outcome: Outcome | null;
+  if (req.url === '/inbox') {
+    outcome = await relay.nextReply(session, clientGone.signal);
+  } else {
+    let request: any;
+    try {
+      request = JSON.parse(await readBody(req));
+    } catch {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+      return;
+    }
+    outcome = await relay.handle(request, session, clientGone.signal);
+  }
   if (!outcome) {
-    res.writeHead(202).end();
+    if (!res.destroyed) res.writeHead(202).end();
   } else if (res.destroyed) {
-    log(`dropping response to request ${request.id}: client already gone`);
+    log(`dropping a response to session ${session.id}: client already gone`);
   } else {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(outcome.response), () => void outcome.afterFlush?.());
@@ -110,7 +116,6 @@ function startBots(): void {
 }
 
 function serveClients(): void {
-  fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 });
   fs.chmodSync(RUN_DIR, 0o700);
   // Holding the lock means any socket file left here belongs to a dead daemon.
   fs.rmSync(SOCKET_FILE, { force: true });

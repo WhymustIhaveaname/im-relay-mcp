@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { SocketModeClient, LogLevel as SocketLogLevel } from '@slack/socket-mode';
 import { LogLevel, WebClient } from '@slack/web-api';
-import { ATTACHMENT_NOTE, QUESTION_TAG, Reply, ReplyHandler, Transport, log } from './transport';
+import { ATTACHMENT_NOTE, QUESTION_TAG, Reaction, Reply, ReplyHandler, Transport, log } from './transport';
 
 const CONNECT_WAIT_MS = 30_000;
 
@@ -93,8 +93,9 @@ export class Slack implements Transport {
     await this.socket.disconnect();
   }
 
-  async send(chat: string, text: string): Promise<void> {
-    await this.web.chat.postMessage({ channel: chat, text: escape(text), mrkdwn: false });
+  async send(chat: string, text: string): Promise<string> {
+    const res = await this.web.chat.postMessage({ channel: chat, text: escape(text), mrkdwn: false });
+    return res.ts as string;
   }
 
   async ask(chat: string, text: string): Promise<string> {
@@ -107,16 +108,21 @@ export class Slack implements Transport {
     return res.ts as string;
   }
 
-  async sendFile(chat: string, filePath: string, caption?: string): Promise<void> {
-    await this.web.filesUploadV2({
+  async sendFile(chat: string, filePath: string, caption?: string): Promise<string | undefined> {
+    const res = await this.web.filesUploadV2({
       channel_id: chat,
       file: filePath,
       filename: path.basename(filePath),
       initial_comment: caption === undefined ? undefined : escape(caption),
     });
+    // Slack shares an uploaded file asynchronously, so the message carrying it
+    // may not be known yet.
+    const shares = res.files[0]?.files?.[0]?.shares as Record<string, Record<string, { ts?: string }[]>> | undefined;
+    return (shares?.private?.[chat] ?? shares?.public?.[chat])?.[0]?.ts;
   }
 
-  async acknowledge(chat: string, messageId: string): Promise<void> {
-    await this.web.reactions.add({ channel: chat, timestamp: messageId, name: 'ok_hand' });
+  async react(chat: string, messageId: string, reaction: Reaction): Promise<void> {
+    const name = reaction === 'received' ? 'ok_hand' : 'ghost';
+    await this.web.reactions.add({ channel: chat, timestamp: messageId, name });
   }
 }

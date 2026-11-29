@@ -55,6 +55,15 @@ A call over a limit sends nothing and returns an error such as:
 too many messages: 5 in the last minute, limit 5
 ```
 
+A reply that is not the answer to a waiting question arrives in the session as
+Claude Code shows any message from another session; the part im-relay writes is:
+
+```
+<cross-session-message from-name="Your Majesty">
+the reply text
+</cross-session-message>
+```
+
 ## What the user sees
 
 A report is an ordinary message.
@@ -62,8 +71,13 @@ A report is an ordinary message.
 A question starts with `#needs_reply`. Only a reply to that message answers
 it: Telegram's **Reply**, or a reply in the message's **thread** on Slack.
 Anyone in the chat may answer, so others can handle questions while the user
-is away. Other messages are ignored. Once the agent has the user's reply, that
-reply gets a 👌.
+is away. Once the agent has the user's reply, that reply gets a 👌.
+
+A reply to any other message from the bot (a report, a file, or a question
+already answered) goes to the agent session that sent that message, even if
+the session is idle. It gets a 👌 once the session has it, or a 👻 if that
+session is no longer running. Messages older than a week are forgotten, and
+messages that are not replies are ignored.
 
 ## Setup
 
@@ -157,9 +171,11 @@ open Socket Mode connections, so per-session connections would lose replies.
 
 - Sessions reach the daemon through `run/daemon.sock`; `run/` is accessible to
   its owner only.
+- `run/relay.db` records which session sent each message, for a week.
 - Log: `daemon.log` in the install directory.
 - Editing `.env` stops the daemon; the next request starts it with the new
-  settings. Unanswered petitions are lost when it stops.
+  settings. Unanswered petitions are lost when it stops, and replies sent while
+  no daemon runs are not received.
 - `bin/im-relay stop` stops it by hand, e.g. after `npm run build`.
 
 ## Credits
