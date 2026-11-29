@@ -85,16 +85,6 @@ test('report and send_file go to the session destination; relative paths use the
   }
 });
 
-
-test('a cancellation that overtakes its request still cancels it', async () => {
-  const relay = new Relay({ slack: new FakeTransport() }, limits);
-  const cancel = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7 } };
-  await relay.handle(cancel, session('a'), alive());
-  const outcome = await relay.handle(call(7, 'petition_majesty', { question: 'late?' }), session('a'), alive());
-  assert.equal(outcome.response.result.isError, true);
-  assert.equal(relay.petitions.pending('a'), 0);
-});
-
 test('the same limits apply on every platform, checked before anything is sent', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'im-relay-test-'));
   try {

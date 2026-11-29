@@ -8,7 +8,6 @@ const VERSION: string = require('../package.json').version;
 
 const ACK_ATTEMPTS = 3;
 const ACK_RETRY_DELAY_MS = 60_000;
-const EARLY_CANCEL_TTL_MS = 60_000;
 
 // The same limits on every platform, well inside each platform's own: a
 // longer message goes unread anyway.
@@ -94,10 +93,6 @@ export class Relay {
   // Requests that can still be cancelled, keyed by session and JSON-RPC id:
   // ids are only unique within one session.
   private readonly cancellers = new Map<string, AbortController>();
-  // Cancellations that arrived before their request, with arrival times. The
-  // client sends each message separately, so while a daemon is starting a
-  // cancellation can overtake the request it cancels.
-  private readonly earlyCancels = new Map<string, { at: number; reason: string }>();
   // When each session sent its recent messages, for the rate limit.
   private readonly sentAt = new Map<string, number[]>();
 
@@ -119,17 +114,10 @@ export class Relay {
   async handle(request: any, session: Session, clientGone: AbortSignal): Promise<Outcome | null> {
     if (!('id' in request)) {
       if (request.method === 'notifications/cancelled') {
-        const key = `${session.id}:${request.params?.requestId}`;
-        const reason = String(request.params?.reason ?? 'client cancelled the request');
-        const canceller = this.cancellers.get(key);
-        if (canceller) {
-          canceller.abort(new PetitionAborted('cancelled', reason));
-        } else {
-          for (const [k, { at }] of this.earlyCancels) {
-            if (Date.now() - at > EARLY_CANCEL_TTL_MS) this.earlyCancels.delete(k);
-          }
-          this.earlyCancels.set(key, { at: Date.now(), reason });
-        }
+        const reason = request.params?.reason ?? 'client cancelled the request';
+        this.cancellers
+          .get(`${session.id}:${request.params?.requestId}`)
+          ?.abort(new PetitionAborted('cancelled', String(reason)));
       }
       return null;
     }
@@ -151,11 +139,6 @@ export class Relay {
         const cancelKey = `${session.id}:${request.id}`;
         const canceller = new AbortController();
         this.cancellers.set(cancelKey, canceller);
-        const early = this.earlyCancels.get(cancelKey);
-        if (early) {
-          this.earlyCancels.delete(cancelKey);
-          canceller.abort(new PetitionAborted('cancelled', early.reason));
-        }
         try {
           const signal = AbortSignal.any([clientGone, canceller.signal]);
           const { text, afterFlush } = await this.callTool(request.params, session, signal);
