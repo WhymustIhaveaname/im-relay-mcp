@@ -25,7 +25,7 @@ const text = outcome => outcome.response.result.content[0].text;
 test('lists exactly the three tools', async () => {
   const relay = new Relay({}, limits);
   const outcome = await relay.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, session('a'), alive());
-  assert.deepEqual(outcome.response.result.tools.map(t => t.name), ['petition_majesty', 'report_to_majesty', 'send_file']);
+  assert.deepEqual(outcome.response.result.tools.map(t => t.name), ['report_to_majesty', 'petition_majesty', 'send_file']);
 });
 
 test('petition: the reply comes back, and is acknowledged only after the flush', async () => {

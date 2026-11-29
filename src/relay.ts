@@ -34,6 +34,20 @@ export interface Outcome {
 
 const TOOLS = [
   {
+    name: 'report_to_majesty',
+    description: 'Report a message to Your Majesty (you will not receive a reply from Your Majesty)',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: {
+          type: 'string',
+          description: `The message to report to Your Majesty (max ${MAX_MESSAGE_CHARS} characters)`,
+        },
+      },
+      required: ['message'],
+    },
+  },
+  {
     name: 'petition_majesty',
     description:
       'Petition Your Majesty with a question and wait for the imperial reply (blocks you until Your Majesty replies)',
@@ -46,20 +60,6 @@ const TOOLS = [
         },
       },
       required: ['question'],
-    },
-  },
-  {
-    name: 'report_to_majesty',
-    description: 'Report a message to Your Majesty (you will not receive a reply from Your Majesty)',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        message: {
-          type: 'string',
-          description: `The message to report to Your Majesty (max ${MAX_MESSAGE_CHARS} characters)`,
-        },
-      },
-      required: ['message'],
     },
   },
   {
@@ -168,6 +168,13 @@ export class Relay {
     const transport = this.transports[dest.platform];
     if (!transport) throw new Error(`${dest.platform} is not configured in the im-relay .env`);
     switch (params?.name) {
+      case 'report_to_majesty': {
+        const message = requireText(args, 'message', MAX_MESSAGE_CHARS);
+        log(`${session.to}: report ${preview(message)}`);
+        this.countMessage(session);
+        await transport.send(dest.chat, message);
+        return { text: REPORT_SENT };
+      }
       case 'petition_majesty': {
         const question = requireText(args, 'question', MAX_MESSAGE_CHARS);
         log(`${session.to}: petition ${preview(question)}`);
@@ -184,13 +191,6 @@ export class Relay {
         // The 👌 promises the agent has the reply, so it must not appear before
         // the response is flushed.
         return { text: reply.text, afterFlush: () => this.acknowledge(transport, reply) };
-      }
-      case 'report_to_majesty': {
-        const message = requireText(args, 'message', MAX_MESSAGE_CHARS);
-        log(`${session.to}: report ${preview(message)}`);
-        this.countMessage(session);
-        await transport.send(dest.chat, message);
-        return { text: REPORT_SENT };
       }
       case 'send_file': {
         const filePath = path.resolve(session.cwd, requireText(args, 'filePath'));
