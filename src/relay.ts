@@ -10,6 +10,12 @@ const ACK_ATTEMPTS = 3;
 const ACK_RETRY_DELAY_MS = 60_000;
 const EARLY_CANCEL_TTL_MS = 60_000;
 
+// The same limits on every platform, well inside each platform's own: a
+// longer message goes unread anyway.
+const MAX_MESSAGE_CHARS = 400;
+const MAX_CAPTION_CHARS = 100;
+const MAX_FILE_BYTES = 50_000_000;
+
 // One MCP client session, as described by the stdio client's headers.
 export interface Session {
   id: string;
@@ -33,7 +39,10 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        question: { type: 'string', description: 'The question to petition Your Majesty with' },
+        question: {
+          type: 'string',
+          description: `The question to petition Your Majesty with (max ${MAX_MESSAGE_CHARS} characters)`,
+        },
       },
       required: ['question'],
     },
@@ -44,21 +53,24 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        message: { type: 'string', description: 'The message to report to Your Majesty' },
+        message: {
+          type: 'string',
+          description: `The message to report to Your Majesty (max ${MAX_MESSAGE_CHARS} characters)`,
+        },
       },
       required: ['message'],
     },
   },
   {
     name: 'send_file',
-    description: 'Send a file to Your Majesty',
+    description: `Send a file to Your Majesty (max ${MAX_FILE_BYTES / 1e6} MB)`,
     inputSchema: {
       type: 'object',
       properties: {
         filePath: { type: 'string', description: 'The path to the file to send' },
         caption: {
           type: 'string',
-          description: 'Optional caption shown under the file (max 1024 characters)',
+          description: `Optional caption shown under the file (max ${MAX_CAPTION_CHARS} characters)`,
         },
       },
       required: ['filePath'],
@@ -181,13 +193,13 @@ export class Relay {
     const { dest, transport } = this.destination(session);
     switch (params?.name) {
       case 'petition_majesty': {
-        const question = requireString(args, 'question');
+        const question = requireText(args, 'question', MAX_MESSAGE_CHARS, SHORTEN_MESSAGE);
         log(`${session.to}: petition ${preview(question)}`);
         const reply = await this.petitions.petition(
           session.id,
           dest.platform,
           dest.chat,
-          () => transport.ask(dest.chat, question),
+          () => delivered(transport.ask(dest.chat, question)),
           signal,
         );
         // The 👌 promises the agent has the reply, so it must not appear before
@@ -195,19 +207,26 @@ export class Relay {
         return { text: reply.text, afterFlush: () => this.acknowledge(transport, reply) };
       }
       case 'report_to_majesty': {
-        const message = requireString(args, 'message');
+        const message = requireText(args, 'message', MAX_MESSAGE_CHARS, SHORTEN_MESSAGE);
         log(`${session.to}: report ${preview(message)}`);
-        await transport.send(dest.chat, message);
+        await delivered(transport.send(dest.chat, message));
         return { text: REPORT_SENT };
       }
       case 'send_file': {
-        const filePath = path.resolve(session.cwd, requireString(args, 'filePath'));
-        const caption = args.caption === undefined ? undefined : requireString(args, 'caption');
-        if (!fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
-          throw new Error(`not a file: ${filePath}`);
+        const filePath = path.resolve(session.cwd, requireText(args, 'filePath'));
+        const caption =
+          args.caption === undefined ? undefined : requireText(args, 'caption', MAX_CAPTION_CHARS, SHORTEN_CAPTION);
+        const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+        if (!stat?.isFile()) throw new Error(`not a file: ${filePath}`);
+        if (stat.size === 0) throw new Error(`file is empty: ${filePath}`);
+        if (stat.size > MAX_FILE_BYTES) {
+          throw new Error(
+            `file is ${(stat.size / 1e6).toFixed(1)} MB, over the limit of ${MAX_FILE_BYTES / 1e6} MB. ` +
+              'Compress it or send a smaller part.',
+          );
         }
         log(`${session.to}: file ${filePath}`);
-        await transport.sendFile(dest.chat, filePath, caption);
+        await delivered(transport.sendFile(dest.chat, filePath, caption));
         return { text: 'File sent successfully' };
       }
       default:
@@ -228,8 +247,25 @@ export class Relay {
   }
 }
 
-function requireString(args: Record<string, unknown>, name: string): string {
+const SHORTEN_MESSAGE = 'Keep it short; put the details in a file and send it with send_file.';
+const SHORTEN_CAPTION = 'Keep it short; send longer text with report_to_majesty.';
+
+function requireText(args: Record<string, unknown>, name: string, maxChars = Infinity, hint = ''): string {
   const value = args[name];
-  if (typeof value !== 'string' || value === '') throw new Error(`"${name}" must be a non-empty string`);
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`"${name}" must be a non-empty string`);
+  const chars = [...value].length;
+  if (chars > maxChars) {
+    throw new Error(`"${name}" is ${chars} characters, over the limit of ${maxChars}. ${hint}`);
+  }
   return value;
+}
+
+// Puts the same prefix on every platform's failure; the platform's own
+// message follows for diagnosis.
+async function delivered<T>(sending: Promise<T>): Promise<T> {
+  try {
+    return await sending;
+  } catch (err) {
+    throw new Error(`delivery failed: ${(err as Error).message}`);
+  }
 }

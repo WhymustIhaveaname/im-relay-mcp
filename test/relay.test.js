@@ -101,3 +101,51 @@ test('a cancellation that overtakes its request still cancels it', async () => {
   assert.equal(outcome.response.result.isError, true);
   assert.equal(relay.petitions.pending('a'), 0);
 });
+
+test('the same limits apply on every platform, checked before anything is sent', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'im-relay-test-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'empty.txt'), '');
+    fs.writeFileSync(path.join(dir, 'ok.txt'), 'x');
+    fs.writeFileSync(path.join(dir, 'big.bin'), '');
+    fs.truncateSync(path.join(dir, 'big.bin'), 50_000_001);
+    for (const to of ['telegram:42', 'slack:D1']) {
+      const transport = new FakeTransport();
+      const relay = new Relay({ telegram: transport, slack: transport }, limits);
+      const s = session('a', to, dir);
+      const errorOf = async (name, args) => {
+        const outcome = await relay.handle(call(1, name, args), s, alive());
+        assert.equal(outcome.response.result.isError, true, `${to} ${name}`);
+        return text(outcome);
+      };
+      assert.match(await errorOf('report_to_majesty', { message: '长'.repeat(401) }), /401 characters, over the limit of 400/);
+      assert.match(await errorOf('petition_majesty', { question: 'x'.repeat(401) }), /over the limit of 400/);
+      assert.match(await errorOf('report_to_majesty', { message: '  \n' }), /non-empty/);
+      assert.match(await errorOf('send_file', { filePath: 'ok.txt', caption: 'c'.repeat(101) }), /over the limit of 100/);
+      assert.match(await errorOf('send_file', { filePath: 'empty.txt' }), /file is empty/);
+      assert.match(await errorOf('send_file', { filePath: 'big.bin' }), /50\.0 MB, over the limit of 50 MB/);
+      assert.deepEqual(transport.sent, [], 'nothing was sent');
+      const ok = await relay.handle(call(2, 'report_to_majesty', { message: '😀'.repeat(400) }), s, alive());
+      assert.notEqual(ok.response.result.isError, true, 'emoji count as one character each');
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+test('platform failures share one prefix', async () => {
+  const broken = new FakeTransport();
+  broken.send = async () => { throw new Error('telegram sendMessage: Bad Gateway'); };
+  const relay = new Relay({ telegram: broken }, limits);
+  const outcome = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), session('a', 'telegram:42'), alive());
+  assert.equal(text(outcome), 'delivery failed: telegram sendMessage: Bad Gateway');
+});
+
+test('tool descriptions state the limits', async () => {
+  const relay = new Relay({}, limits);
+  const outcome = await relay.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, session('a'), alive());
+  const described = JSON.stringify(outcome.response.result.tools);
+  assert.match(described, /max 400 characters/);
+  assert.match(described, /max 100 characters/);
+  assert.match(described, /max 50 MB/);
+});

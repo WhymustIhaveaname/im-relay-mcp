@@ -13,6 +13,10 @@ picks where its messages go.
 | `report_to_majesty(message)` | One-way message. |
 | `send_file(filePath, caption?)` | Sends a file. Relative paths resolve against the agent's working directory. |
 
+Messages and questions are limited to 400 characters, captions to 100, and
+files to 50 MB, on every platform. A call over a limit fails before anything is
+sent, with an error saying what to do instead.
+
 A question is posted as `#needs_reply` followed by the text. Only a reply to
 that message answers it: Telegram's **Reply**, or a reply in the message's
 **thread** on Slack (direct messages have threads too). Other messages are
