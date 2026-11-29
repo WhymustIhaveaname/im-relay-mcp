@@ -137,7 +137,7 @@ export class Slack implements Transport {
   }
 
   async react(chat: string, messageId: string, reaction: Reaction): Promise<void> {
-    const name = reaction === 'received' ? 'ok_hand' : 'ghost';
+    const name = { received: 'ok_hand', gone: 'ghost', failed: 'exploding_head' }[reaction];
     await this.web.reactions.add({ channel: chat, timestamp: messageId, name });
   }
 }

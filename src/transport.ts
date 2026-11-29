@@ -9,9 +9,10 @@ export interface Transport {
   react(chat: string, messageId: string, reaction: Reaction): Promise<void>;
 }
 
-// 'received': the agent has the reply. 'gone': the agent it was for is no
-// longer running.
-export type Reaction = 'received' | 'gone';
+// 'received': the agent has the reply. 'gone': the session it was for is no
+// longer running. 'failed': the relay got the reply but could not deliver it
+// for any other reason.
+export type Reaction = 'received' | 'gone' | 'failed';
 
 export interface Reply {
   chat: string;

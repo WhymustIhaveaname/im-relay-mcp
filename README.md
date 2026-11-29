@@ -75,9 +75,10 @@ is away. Once the agent has the user's reply, that reply gets a 👌.
 
 A reply to any other message from the bot (a report, a file, or a question
 already answered) goes to the agent session that sent that message, even if
-the session is idle. It gets a 👌 once the session has it, or a 👻 if that
-session is no longer running. Messages older than `REMEMBER_MESSAGES_DAYS`
-(7 by default) are forgotten, and
+the session is idle. It gets a 👌 once the session has it, a 👻 if that
+session is no longer running, or a 🤯 if it could not be delivered for any
+other reason. Messages older than `REMEMBER_MESSAGES_DAYS` (7 by default) are
+forgotten, and
 messages that are not replies are ignored.
 
 ## Setup

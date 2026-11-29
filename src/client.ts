@@ -126,7 +126,10 @@ async function relayReplies(inbox: string): Promise<void> {
   for (;;) {
     try {
       const res = await postToDaemon('/inbox', '');
-      if (res.status === 200) await tellSession(inbox, JSON.parse(res.body).text);
+      if (res.status !== 200) continue;
+      const { id, text } = JSON.parse(res.body);
+      const error = await tellSession(inbox, text).then(() => undefined, (err: Error) => err.message);
+      await postToDaemon('/delivered', JSON.stringify({ id, ok: !error, error }));
     } catch (err) {
       console.error(`im-relay: ${(err as Error).message}`);
       await sleep(1_000);

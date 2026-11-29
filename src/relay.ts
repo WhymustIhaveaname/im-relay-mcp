@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Platform, parseDestination } from './config';
@@ -20,6 +21,8 @@ const MAX_MESSAGES_PER_MINUTE = 5;
 // How long a reply waits for its session to be listening before it counts
 // the session as gone. A live session is back within milliseconds.
 const INBOX_WAIT_MS = 5_000;
+// How long the session's client has to confirm it put a reply in the inbox.
+const CONFIRM_WAIT_MS = 10_000;
 
 // One MCP client session, as described by the stdio client's headers.
 export interface Session {
@@ -88,9 +91,8 @@ const REPORT_SENT =
   'from Your Majesty through this tool. If you need a response, use petition_majesty instead.';
 
 interface InboxItem {
+  id: string;
   text: string;
-  // Runs once the reply has been handed to the session's client.
-  delivered: () => Promise<void>;
 }
 
 interface ToolResult {
@@ -107,35 +109,51 @@ export class Relay {
   private readonly sentAt = new Map<string, number[]>();
   // Sessions listening for replies to their messages, by session id.
   private readonly listeners = new Map<string, (reply: InboxItem | null) => void>();
+  // Replies handed to a client and not yet confirmed, by item id.
+  private readonly unconfirmed = new Map<string, { transport: Transport; reply: Reply; timer: NodeJS.Timeout }>();
   private readonly store: Store;
   private readonly inboxWaitMs: number;
+  private readonly confirmWaitMs: number;
 
   constructor(
     private readonly transports: Partial<Record<Platform, Transport>>,
-    options: { maxPendingPerSession: number; petitionTimeoutMs: number; store: Store; inboxWaitMs?: number },
+    options: {
+      maxPendingPerSession: number;
+      petitionTimeoutMs: number;
+      store: Store;
+      inboxWaitMs?: number;
+      confirmWaitMs?: number;
+    },
   ) {
     this.petitions = new Petitions(options.maxPendingPerSession, options.petitionTimeoutMs);
     this.store = options.store;
     this.inboxWaitMs = options.inboxWaitMs ?? INBOX_WAIT_MS;
+    this.confirmWaitMs = options.confirmWaitMs ?? CONFIRM_WAIT_MS;
   }
 
   // A reply answers the petition it replies to if one is waiting; otherwise
-  // it goes to whichever session sent the message it replies to.
+  // it goes to whichever session sent the message it replies to. Every reply
+  // ends with a reaction, so the user can tell it was received.
   replyHandler(platform: Platform): (reply: Reply) => void {
     return reply => {
-      if (this.petitions.deliver(platform, reply)) {
-        log(`${platform}: reply ${preview(reply.text)} answers a petition`);
-        return;
-      }
-      const session = this.store.sessionOf(platform, reply.chat, reply.questionId);
       const transport = this.transports[platform]!;
-      if (!session) {
-        log(`${platform}: reply ${preview(reply.text)} is to a message with no known session; not delivered`);
-        void this.react(transport, reply, 'gone');
-        return;
+      try {
+        if (this.petitions.deliver(platform, reply)) {
+          log(`${platform}: reply ${preview(reply.text)} answers a petition`);
+          return;
+        }
+        const session = this.store.sessionOf(platform, reply.chat, reply.questionId);
+        if (!session) {
+          log(`${platform}: reply ${preview(reply.text)} is to a message with no known session; not delivered`);
+          void this.react(transport, reply, 'failed');
+          return;
+        }
+        log(`${platform}: reply ${preview(reply.text)} goes to session ${session}`);
+        void this.forward(transport, reply, session);
+      } catch (err) {
+        log(`${platform}: handling reply ${preview(reply.text)} failed:`, err);
+        void this.react(transport, reply, 'failed');
       }
-      log(`${platform}: reply ${preview(reply.text)} goes to session ${session}`);
-      void this.forward(transport, reply, session);
     };
   }
 
@@ -149,7 +167,20 @@ export class Relay {
       return;
     }
     this.listeners.delete(session);
-    listener({ text: reply.text, delivered: () => this.react(transport, reply, 'received') });
+    const id = crypto.randomUUID();
+    const timer = setTimeout(() => this.confirm(id, false, 'no confirmation from the session'), this.confirmWaitMs);
+    this.unconfirmed.set(id, { transport, reply, timer });
+    listener({ id, text: reply.text });
+  }
+
+  // The client reports whether it put a handed-out reply into its session's inbox.
+  confirm(id: string, ok: boolean, error?: string): void {
+    const item = this.unconfirmed.get(id);
+    if (!item) return;
+    this.unconfirmed.delete(id);
+    clearTimeout(item.timer);
+    if (!ok) log(`delivering reply ${preview(item.reply.text)} failed: ${error}`);
+    void this.react(item.transport, item.reply, ok ? 'received' : 'failed');
   }
 
   // Answers a session's long-lived request for the next reply meant for it.
@@ -162,7 +193,7 @@ export class Relay {
         resolve(null);
       }, { once: true });
     });
-    return item && { response: { text: item.text }, afterFlush: item.delivered };
+    return item && { response: item };
   }
 
   // Returns null for JSON-RPC notifications, which get no response.

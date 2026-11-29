@@ -130,7 +130,7 @@ export class Telegram implements Transport {
     await this.call('setMessageReaction', {
       chat_id: chat,
       message_id: Number(messageId),
-      reaction: [{ type: 'emoji', emoji: reaction === 'received' ? '👌' : '👻' }],
+      reaction: [{ type: 'emoji', emoji: { received: '👌', gone: '👻', failed: '🤯' }[reaction] }],
     });
   }
 }

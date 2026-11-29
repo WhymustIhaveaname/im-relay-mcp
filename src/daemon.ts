@@ -42,6 +42,12 @@ async function serve(req: http.IncomingMessage, res: http.ServerResponse): Promi
     res.end(() => shutdown('stop requested'));
     return;
   }
+  if (req.method === 'POST' && req.url === '/delivered') {
+    const { id, ok, error } = JSON.parse(await readBody(req));
+    relay.confirm(id, ok, error);
+    res.end();
+    return;
+  }
   if (req.method !== 'POST' || (req.url !== '/mcp' && req.url !== '/inbox')) {
     res.writeHead(404).end();
     return;

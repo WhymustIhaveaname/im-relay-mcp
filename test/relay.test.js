@@ -17,7 +17,7 @@ class FakeTransport {
   async react(chat, messageId, reaction) { this.reactions.push({ chat, messageId, reaction }); }
 }
 
-const limits = () => ({ maxPendingPerSession: Infinity, petitionTimeoutMs: 0, store: new Store(':memory:', 7), inboxWaitMs: 50 });
+const limits = () => ({ maxPendingPerSession: Infinity, petitionTimeoutMs: 0, store: new Store(':memory:', 7), inboxWaitMs: 50, confirmWaitMs: 50 });
 const session = (id, to = 'slack:D1', cwd = '/') => ({ id, to, cwd });
 const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
 const alive = () => new AbortController().signal;
@@ -161,10 +161,11 @@ test('a reply to any of our messages goes to the session that sent it', async ()
   await relay.handle(call(1, 'report_to_majesty', { message: 'done' }), session('a'), alive());
   const listening = relay.nextReply(session('a'), alive());
   relay.replyHandler('slack')({ chat: 'D1', questionId: 'm1', messageId: 'r1', text: 'now do B' });
-  const outcome = await listening;
-  assert.deepEqual(outcome.response, { text: 'now do B' });
-  assert.deepEqual(slack.reactions, [], 'not before the session has it');
-  await outcome.afterFlush();
+  const { id, text: delivered } = (await listening).response;
+  assert.equal(delivered, 'now do B');
+  assert.deepEqual(slack.reactions, [], 'not before the session confirms it');
+  relay.confirm(id, true);
+  await new Promise(setImmediate);
   assert.deepEqual(slack.reactions, [{ chat: 'D1', messageId: 'r1', reaction: 'received' }]);
 });
 
@@ -186,10 +187,10 @@ test('the first reply answers a waiting petition, later ones go to the session',
   assert.equal(text(await petition), 'A');
   const listening = relay.nextReply(session('a'), alive());
   relay.replyHandler('slack')({ chat: 'D1', questionId: 'q1', messageId: 'r2', text: 'actually B' });
-  assert.deepEqual((await listening).response, { text: 'actually B' });
+  assert.equal((await listening).response.text, 'actually B');
 });
 
-test('a reply to a message with no known session, e.g. older than a week, gets the gone reaction', async () => {
+test('a reply to a message with no known session, e.g. older than a week, gets the failed reaction', async () => {
   const slack = new FakeTransport();
   const store = new Store(':memory:', 7);
   const relay = new Relay({ slack }, { ...limits(), store });
@@ -203,5 +204,20 @@ test('a reply to a message with no known session, e.g. older than a week, gets t
   assert.equal(store.sessionOf('slack', 'D1', 'm1'), undefined);
   relay.replyHandler('slack')({ chat: 'D1', questionId: 'm1', messageId: 'r1', text: 'hi' });
   await new Promise(r => setTimeout(r, 100));
-  assert.deepEqual(slack.reactions, [{ chat: 'D1', messageId: 'r1', reaction: 'gone' }]);
+  assert.deepEqual(slack.reactions, [{ chat: 'D1', messageId: 'r1', reaction: 'failed' }]);
+});
+
+test('a reply the client could not put in the inbox, or never confirmed, gets the failed reaction', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, limits());
+  await relay.handle(call(1, 'report_to_majesty', { message: 'one' }), session('a'), alive());
+  await relay.handle(call(2, 'report_to_majesty', { message: 'two' }), session('a'), alive());
+  let listening = relay.nextReply(session('a'), alive());
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'm1', messageId: 'r1', text: 'x' });
+  relay.confirm((await listening).response.id, false, 'inbox refused');
+  listening = relay.nextReply(session('a'), alive());
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'm2', messageId: 'r2', text: 'y' });
+  await listening;
+  await new Promise(r => setTimeout(r, 150));
+  assert.deepEqual(slack.reactions.map(r => [r.messageId, r.reaction]), [['r1', 'failed'], ['r2', 'failed']]);
 });
