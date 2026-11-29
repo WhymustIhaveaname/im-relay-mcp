@@ -149,3 +149,18 @@ test('tool descriptions state the limits', async () => {
   assert.match(described, /max 100 characters/);
   assert.match(described, /max 50 MB/);
 });
+
+test('one session may send 5 messages a minute, of any kind', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, limits);
+  for (let i = 1; i <= 5; i++) {
+    const outcome = await relay.handle(call(i, 'report_to_majesty', { message: `m${i}` }), session('a'), alive());
+    assert.notEqual(outcome.response.result.isError, true);
+  }
+  const sixth = await relay.handle(call(6, 'petition_majesty', { question: 'q' }), session('a'), alive());
+  assert.match(text(sixth), /too many messages: 5 in the last minute, limit 5/);
+  assert.equal(relay.petitions.pending('a'), 0);
+  const other = await relay.handle(call(1, 'report_to_majesty', { message: 'b' }), session('b'), alive());
+  assert.notEqual(other.response.result.isError, true, 'other sessions are unaffected');
+  assert.equal(slack.sent.length, 6);
+});

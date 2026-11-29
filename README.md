@@ -14,12 +14,14 @@ picks where its messages go.
 | `send_file(filePath, caption?)` | Sends a file. Relative paths resolve against the agent's working directory. |
 
 Messages and questions are limited to 400 characters, captions to 100, and
-files to 50 MB, on every platform. A call over a limit fails before anything is
-sent, with an error saying what to do instead.
+files to 50 MB, and each session may send at most 5 messages per minute, on
+every platform. A call over a limit fails before anything is sent, with an
+error saying what to do instead.
 
 A question is posted as `#needs_reply` followed by the text. Only a reply to
 that message answers it: Telegram's **Reply**, or a reply in the message's
-**thread** on Slack (direct messages have threads too). Other messages are
+**thread** on Slack (direct messages have threads too). Anyone in the chat may
+answer, so others can handle questions while you are away. Other messages are
 ignored. Once the agent has your answer, your reply gets a 👌.
 
 ## Setup
@@ -81,9 +83,7 @@ Then:
    (`xoxb-…`) into `SLACK_BOT_TOKEN`.
 2. **Basic Information** → **App-Level Tokens** → generate one with the
    `connections:write` scope; copy it (`xapp-…`) into `SLACK_APP_TOKEN`.
-3. Put your member id (profile → ⋮ → Copy member ID, `U…`) into
-   `SLACK_USER_ID`. Only this user's replies count.
-4. Run `npm run ids` to list destinations: your direct message with the bot,
+3. Run `npm run ids` to list destinations: the bot's direct message with each member,
    and every channel the bot was invited to (`/invite @IM Relay`).
 
 Socket Mode needs no public URL.

@@ -15,6 +15,8 @@ const EARLY_CANCEL_TTL_MS = 60_000;
 const MAX_MESSAGE_CHARS = 400;
 const MAX_CAPTION_CHARS = 100;
 const MAX_FILE_BYTES = 50_000_000;
+// Messages of all kinds one session may send per minute.
+const MAX_MESSAGES_PER_MINUTE = 5;
 
 // One MCP client session, as described by the stdio client's headers.
 export interface Session {
@@ -96,6 +98,8 @@ export class Relay {
   // client sends each message separately, so while a daemon is starting a
   // cancellation can overtake the request it cancels.
   private readonly earlyCancels = new Map<string, { at: number; reason: string }>();
+  // When each session sent its recent messages, for the rate limit.
+  private readonly sentAt = new Map<string, number[]>();
 
   constructor(
     private readonly transports: Partial<Record<Platform, Transport>>,
@@ -137,7 +141,10 @@ export class Relay {
           protocolVersion: '2024-11-05',
           serverInfo: { name: 'im-relay', version: VERSION },
           capabilities: { tools: {} },
-          instructions: 'Human-in-the-loop bridge to a real person over an instant-messaging chat.',
+          instructions:
+            'Human-in-the-loop bridge to a real person over an instant-messaging chat. ' +
+            `Each session may send at most ${MAX_MESSAGES_PER_MINUTE} messages per minute, ` +
+            'so combine updates rather than sending many small ones.',
         });
       case 'ping':
         return respond({});
@@ -178,8 +185,8 @@ export class Relay {
   private destination(session: Session): { dest: Destination; transport: Transport } {
     if (!session.to) {
       throw new Error(
-        'no destination configured: add "args": ["--to", "telegram:<chat_id>"] (or slack:<channel_id>) ' +
-          'to this server in .mcp.json, or set DEFAULT_TO in the im-relay .env',
+        'no destination configured: give this server "args": ["--to", "telegram:<chat_id>"] ' +
+          '(or slack:<channel_id>) in .mcp.json; without --to, DEFAULT_TO in the im-relay .env applies',
       );
     }
     const dest = parseDestination(session.to);
@@ -199,7 +206,10 @@ export class Relay {
           session.id,
           dest.platform,
           dest.chat,
-          () => delivered(transport.ask(dest.chat, question)),
+          async () => {
+            this.countMessage(session);
+            return delivered(transport.ask(dest.chat, question));
+          },
           signal,
         );
         // The 👌 promises the agent has the reply, so it must not appear before
@@ -209,6 +219,7 @@ export class Relay {
       case 'report_to_majesty': {
         const message = requireText(args, 'message', MAX_MESSAGE_CHARS, SHORTEN_MESSAGE);
         log(`${session.to}: report ${preview(message)}`);
+        this.countMessage(session);
         await delivered(transport.send(dest.chat, message));
         return { text: REPORT_SENT };
       }
@@ -226,12 +237,27 @@ export class Relay {
           );
         }
         log(`${session.to}: file ${filePath}`);
+        this.countMessage(session);
         await delivered(transport.sendFile(dest.chat, filePath, caption));
         return { text: 'File sent successfully' };
       }
       default:
         throw new Error(`Unknown tool: ${params?.name}`);
     }
+  }
+
+  private countMessage(session: Session): void {
+    const now = Date.now();
+    const recent = (this.sentAt.get(session.id) ?? []).filter(at => now - at < 60_000);
+    if (recent.length >= MAX_MESSAGES_PER_MINUTE) {
+      const wait = Math.ceil((60_000 - (now - recent[0])) / 1000);
+      throw new Error(
+        `too many messages: ${recent.length} in the last minute, limit ${MAX_MESSAGES_PER_MINUTE}. ` +
+          `Combine what you have into one message, or wait ${wait} s.`,
+      );
+    }
+    recent.push(now);
+    this.sentAt.set(session.id, recent);
   }
 
   private async acknowledge(transport: Transport, reply: Reply): Promise<void> {

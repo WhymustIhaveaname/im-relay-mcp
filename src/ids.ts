@@ -2,12 +2,16 @@
 import { WebClient } from '@slack/web-api';
 import { loadConfig } from './config';
 
-async function slackIds(token: string, userId: string): Promise<void> {
+async function slackIds(token: string): Promise<void> {
   const web = new WebClient(token);
   const auth = await web.auth.test();
   console.log(`Slack, as @${auth.user} in ${auth.team}:`);
-  const dm = await web.conversations.open({ users: userId });
-  console.log(`  slack:${dm.channel?.id}\tdirect message with ${userId}`);
+  const { members } = await web.users.list({});
+  const names = new Map(members?.map(m => [m.id, m.real_name || m.name]));
+  const dms = await web.users.conversations({ types: 'im', limit: 200 });
+  for (const dm of dms.channels ?? []) {
+    if (dm.user !== 'USLACKBOT') console.log(`  slack:${dm.id}\tdirect message with ${names.get(dm.user) ?? dm.user}`);
+  }
   try {
     const joined = await web.users.conversations({ types: 'public_channel,private_channel', limit: 200 });
     for (const channel of joined.channels ?? []) {
@@ -39,7 +43,7 @@ async function telegramIds(token: string): Promise<void> {
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  if (config.slackBotToken && config.slackUserId) await slackIds(config.slackBotToken, config.slackUserId);
+  if (config.slackBotToken) await slackIds(config.slackBotToken);
   if (config.telegramToken) await telegramIds(config.telegramToken);
 }
 

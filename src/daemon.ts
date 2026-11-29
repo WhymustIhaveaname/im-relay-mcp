@@ -96,8 +96,8 @@ function startBots(): void {
     transports.telegram = telegram;
     telegram.start();
   }
-  if (config.slackBotToken && config.slackAppToken && config.slackUserId) {
-    slack = new Slack(config.slackBotToken, config.slackAppToken, config.slackUserId, relay.replyHandler('slack'));
+  if (config.slackBotToken && config.slackAppToken) {
+    slack = new Slack(config.slackBotToken, config.slackAppToken, relay.replyHandler('slack'));
     transports.slack = slack;
     slack.start();
   }

@@ -31,13 +31,13 @@ function unescape(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-// A reply is a message from the configured user inside the thread of one of
-// our messages. Edits, deletions and other subtypes are not replies; a reply
-// also sent to the channel ("thread_broadcast") or carrying files still is.
-export function slackReply(event: MessageEvent, userId: string): Reply | null {
+// A reply is a message from anyone but a bot inside the thread of one of our
+// messages. Edits, deletions and other subtypes are not replies; a reply also
+// sent to the channel ("thread_broadcast") or carrying files still is.
+export function slackReply(event: MessageEvent): Reply | null {
   if (event.type !== 'message') return null;
   if (event.subtype && event.subtype !== 'thread_broadcast' && event.subtype !== 'file_share') return null;
-  if (event.bot_id || event.user !== userId) return null;
+  if (event.bot_id) return null;
   if (!event.thread_ts || event.thread_ts === event.ts) return null;
   let text = unescape(event.text ?? '');
   if (event.files?.length) text = `${text}\n${ATTACHMENT_NOTE}`.trim();
@@ -50,18 +50,13 @@ export class Slack implements Transport {
   private readonly socket: SocketModeClient;
   private connected: Promise<unknown> | undefined;
 
-  constructor(
-    botToken: string,
-    appToken: string,
-    private readonly userId: string,
-    private readonly onReply: ReplyHandler,
-  ) {
+  constructor(botToken: string, appToken: string, private readonly onReply: ReplyHandler) {
     // No retries: a retried chat.postMessage can post a question twice, and
     // only the copy whose id we recorded would accept a reply.
     this.web = new WebClient(botToken, { logLevel: LogLevel.WARN, timeout: 120_000, retryConfig: { retries: 0 } });
     this.socket = new SocketModeClient({ appToken, logLevel: SocketLogLevel.WARN });
     this.socket.on('message', ({ ack, event }: { ack: () => Promise<void>; event: MessageEvent }) => {
-      const reply = slackReply(event, this.userId);
+      const reply = slackReply(event);
       if (reply) this.onReply(reply);
       // An unacknowledged event is redelivered, and a second copy of a reply
       // matches no petition, so a failed ack is harmless.
@@ -117,7 +112,7 @@ export class Slack implements Transport {
       channel_id: chat,
       file: filePath,
       filename: path.basename(filePath),
-      initial_comment: caption,
+      initial_comment: caption === undefined ? undefined : escape(caption),
     });
   }
 

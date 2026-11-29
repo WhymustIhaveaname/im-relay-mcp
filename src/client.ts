@@ -17,7 +17,8 @@ const SPAWN_WAIT_MS = 10_000;
 const config = loadConfig();
 const argv = process.argv.slice(2);
 const toFlag = argv.indexOf('--to');
-const to = (toFlag >= 0 ? argv[toFlag + 1] : undefined) ?? config.defaultTo ?? '';
+// A --to without a value must not fall back to DEFAULT_TO.
+const to = toFlag >= 0 ? argv[toFlag + 1] ?? '' : config.defaultTo ?? '';
 
 const headers = {
   'Content-Type': 'application/json',

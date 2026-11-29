@@ -19,6 +19,6 @@ test('limits default to unlimited petitions and a 24h timeout', () => {
   assert.throws(() => parseConfig({ MAX_PENDING_PETITIONS_PER_SESSION: '-1' }));
 });
 
-test('Slack settings come as a set', () => {
-  assert.throws(() => parseConfig({ SLACK_BOT_TOKEN: 'xoxb-1' }), /needs all of/);
+test('Slack needs both tokens', () => {
+  assert.throws(() => parseConfig({ SLACK_BOT_TOKEN: 'xoxb-1' }), /needs both/);
 });

@@ -18,7 +18,6 @@ export interface Config {
   telegramToken?: string;
   slackBotToken?: string;
   slackAppToken?: string;
-  slackUserId?: string;
   defaultTo?: string;
   maxPendingPerSession: number;
   petitionTimeoutMs: number;
@@ -30,14 +29,12 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     telegramToken: get('TELEGRAM_TOKEN'),
     slackBotToken: get('SLACK_BOT_TOKEN'),
     slackAppToken: get('SLACK_APP_TOKEN'),
-    slackUserId: get('SLACK_USER_ID'),
     defaultTo: get('DEFAULT_TO'),
     maxPendingPerSession: parseLimit(get('MAX_PENDING_PETITIONS_PER_SESSION')),
     petitionTimeoutMs: parseTimeout(get('PETITION_TIMEOUT_MS')),
   };
-  const slackVars = [config.slackBotToken, config.slackAppToken, config.slackUserId];
-  if (slackVars.some(Boolean) && !slackVars.every(Boolean)) {
-    throw new Error('Slack needs all of SLACK_BOT_TOKEN, SLACK_APP_TOKEN and SLACK_USER_ID');
+  if (Boolean(config.slackBotToken) !== Boolean(config.slackAppToken)) {
+    throw new Error('Slack needs both SLACK_BOT_TOKEN and SLACK_APP_TOKEN');
   }
   return config;
 }
