@@ -58,13 +58,25 @@ function spawnDaemon(): void {
   // Concurrent requests share one spawn; extra daemons would exit anyway.
   if (Date.now() - lastSpawn < SPAWN_WAIT_MS) return;
   lastSpawn = Date.now();
-  const logFd = fs.openSync(LOG_FILE, 'a', 0o600);
-  spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(__dirname, 'daemon.js')], {
-    cwd: PACKAGE_ROOT,
-    detached: true,
-    stdio: ['ignore', logFd, logFd],
-  }).unref();
-  fs.closeSync(logFd);
+  const daemon = [process.execPath, '--disable-warning=ExperimentalWarning', path.join(__dirname, 'daemon.js')];
+  // Create the log owner-only before anything appends to it.
+  fs.closeSync(fs.openSync(LOG_FILE, 'a', 0o600));
+  const spawnDetached = () => {
+    const logFd = fs.openSync(LOG_FILE, 'a');
+    spawn(daemon[0], daemon.slice(1), { cwd: PACKAGE_ROOT, detached: true, stdio: ['ignore', logFd, logFd] }).unref();
+    fs.closeSync(logFd);
+  };
+  // A systemd unit of its own keeps the daemon out of this session's cgroup,
+  // so killing the session as a whole does not take the daemon with it.
+  // Without a systemd user manager, fall back to a plain detached process.
+  const run = spawn(
+    'systemd-run',
+    ['--user', '--quiet', '--collect', '--unit=im-relay', `--working-directory=${PACKAGE_ROOT}`,
+      `--property=StandardOutput=append:${LOG_FILE}`, `--property=StandardError=append:${LOG_FILE}`, ...daemon],
+    { stdio: 'ignore' },
+  );
+  run.on('error', spawnDetached);
+  run.on('exit', code => code && spawnDetached());
 }
 
 // A refused connection means the request never reached a daemon, so retrying

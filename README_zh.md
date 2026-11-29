@@ -138,6 +138,7 @@ Socket Mode 不需要公网 URL。
 
 每个 agent session 各自启动一个 `bin/im-relay`，由它把请求转给共享的 daemon；daemon 没在运行时会自动拉起。只有 daemon 与 bot 通信：Telegram 每个 bot token 只允许一个轮询者，Slack 会把事件分散到所有打开的 Socket Mode 连接上，若每个 session 各连一条，回复就会丢失。
 
+- daemon 以 systemd user unit `im-relay` 运行（`systemctl --user status im-relay`），不会随拉起它的 session 一起被杀；没有 systemd 时退回为普通的后台进程。
 - session 通过 `run/daemon.sock` 连接 daemon；`run/` 只有所有者能访问。
 - `run/relay.db` 记录每条消息是哪个 session 发的，保留一周。
 - 日志：安装目录下的 `daemon.log`。

@@ -169,6 +169,9 @@ daemon per install, starting it on first use. Only the daemon talks to the bots:
 Telegram allows one poller per bot token, and Slack spreads events across all
 open Socket Mode connections, so per-session connections would lose replies.
 
+- The daemon runs as the systemd user unit `im-relay`
+  (`systemctl --user status im-relay`), so it outlives whichever session
+  started it; without systemd it runs as a plain detached process.
 - Sessions reach the daemon through `run/daemon.sock`; `run/` is accessible to
   its owner only.
 - `run/relay.db` records which session sent each message, for a week.
