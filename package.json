@@ -1,0 +1,31 @@
+{
+  "name": "im-relay-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets coding agents report to and ask a human over Telegram or Slack",
+  "license": "ISC",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node --test test/*.test.js",
+    "ids": "node build/ids.js"
+  },
+  "keywords": [
+    "mcp",
+    "human-in-the-loop",
+    "telegram",
+    "slack",
+    "claude-code"
+  ],
+  "dependencies": {
+    "@slack/socket-mode": "^3.2.0",
+    "@slack/web-api": "^8.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  }
+}
