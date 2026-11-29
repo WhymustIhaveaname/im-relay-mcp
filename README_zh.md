@@ -1,0 +1,136 @@
+# im-relay-mcp
+
+[English](README.md) | 中文
+
+一个 MCP server，让 coding agent（Claude Code 等）通过即时通讯联系人：汇报进展、发送文件、提出问题并阻塞等待回复。支持 Telegram 和 Slack，每个项目各自选择消息发往哪里。
+
+## 设计原则
+
+1. **极简功能**：只提供高频使用的必要功能，避免功能过于复杂反而难用。
+2. **极小打扰**：认为 agent 大部分时间可以自己解决，人的干预是 minimal 的。
+3. **使用哪个平台、发到哪个频道对 agent 无感**：agent 只要知道这么发出去能联系到圣人，不用知道是通过什么方式联系到的。
+4. **接口统一**：不同的 IM 实现同一功能的底层原理可能不同，但我们将接口统一。这与第 3 条一脉相承。
+
+## 典型使用场景
+
+有很多 repo（project），每个 project 往哪个 IM 的哪个 channel 发消息基本固定，但不同 project 各不相同。大部分情况是 agent → user 的单向汇报（`report_to_majesty`），偶尔需要 user 回复，等待用户决策（`petition_majesty`）。因此去向在各 project 自己的 `.mcp.json` 里设置，见[在项目中使用](#在项目中使用)。
+
+## agent 看到的
+
+server instructions：
+
+> Human-in-the-loop bridge to a real person over an instant-messaging chat. Each session may send at most 5 messages per minute, so combine updates rather than sending many small ones.
+
+工具：
+
+- **`petition_majesty`**：Petition Your Majesty with a question and wait for the imperial reply (blocks you until Your Majesty replies)
+  - `question`（必填）：The question to petition Your Majesty with (max 400 characters)
+  - 返回：回复原文。
+- **`report_to_majesty`**：Report a message to Your Majesty (you will not receive a reply from Your Majesty)
+  - `message`（必填）：The message to report to Your Majesty (max 400 characters)
+  - 返回：`Notification sent successfully. This is a one-way channel — you will NOT receive a reply from Your Majesty through this tool. If you need a response, use petition_majesty instead.`
+- **`send_file`**：Send a file to Your Majesty (max 50 MB)
+  - `filePath`（必填）：The path to the file to send
+  - `caption`：Optional caption shown under the file (max 100 characters)
+  - 返回：`File sent successfully`
+
+超限的调用不会发出任何东西，而是返回类似这样的错误：
+
+```
+"message" is 450 characters, over the limit of 400. Keep it short; put the details in a file and send it with send_file.
+too many messages: 5 in the last minute, limit 5. Combine what you have into one message, or wait 42 s.
+```
+
+## 用户看到的
+
+问题发出时以 `#needs_reply` 开头，后面是问题正文。只有回复这条消息才算作答：Telegram 上用 **Reply**，Slack 上在这条消息的 **thread** 里回复。chat 里的任何人都可以作答，这样圣人不在时别人也能代为处理。其他消息一律忽略。agent 拿到用户的回复后，该回复上会出现 👌。
+
+## 安装
+
+```sh
+git clone https://github.com/WhymustIhaveaname/im-relay-mcp.git
+cd im-relay-mcp
+npm install
+npm run build
+cp .env.example .env    # 然后填写；保持 chmod 600
+```
+
+所有 bot 凭据都放在这一个 `.env` 里，各项目只需说明发往哪里。
+
+### Telegram
+
+用 [@BotFather](https://t.me/botfather) 创建一个 bot，把它的 token 填进 `TELEGRAM_TOKEN`。要查 chat id，先给 bot 发一条消息，再运行 `npm run ids`。
+
+### Slack
+
+在 <https://api.slack.com/apps> 依次选 **Create an App** → **Paste a manifest**，粘贴：
+
+```yaml
+display_information:
+  name: IM Relay
+features:
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: IM Relay
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - files:write
+      - reactions:write
+      - im:history
+      - im:read
+      - im:write
+      - channels:history
+      - groups:history
+      - users:read
+settings:
+  event_subscriptions:
+    bot_events:
+      - message.im
+      - message.channels
+      - message.groups
+  socket_mode_enabled: true
+```
+
+然后：
+
+1. 在 **Install App** 里安装到 workspace，把 Bot User OAuth Token（`xoxb-…`）填进 `SLACK_BOT_TOKEN`。
+2. 在 **Basic Information** → **App-Level Tokens** 里生成一个带 `connections:write` scope 的 token，把它（`xapp-…`）填进 `SLACK_APP_TOKEN`。
+3. 运行 `npm run ids` 列出可用的去向：bot 与每个成员的私信，以及 bot 被邀请进的每个频道（`/invite @IM Relay`）。
+
+Socket Mode 不需要公网 URL。
+
+## 在项目中使用
+
+在项目的 `.mcp.json` 里：
+
+```json
+{
+  "mcpServers": {
+    "im-relay": {
+      "type": "stdio",
+      "command": "/path/to/im-relay-mcp/bin/im-relay",
+      "args": ["--to", "slack:D0123456789"]
+    }
+  }
+}
+```
+
+`--to` 的格式是 `telegram:<chat_id>` 或 `slack:<channel_id>`。不写 `--to` 时使用 `.env` 里的 `DEFAULT_TO`。
+
+## 运行方式
+
+每个 agent session 各自启动一个 `bin/im-relay`，它把请求转发给本安装唯一的共享 daemon，首次使用时自动启动。只有 daemon 与 bot 通信：Telegram 每个 bot token 只允许一个轮询者，Slack 会把事件分散到所有打开的 Socket Mode 连接上，若每个 session 各连一条，回复就会丢失。
+
+- session 通过 `run/daemon.sock` 连接 daemon；`run/` 只有所有者能访问。
+- 日志：安装目录下的 `daemon.log`。
+- 修改 `.env` 会让 daemon 退出，下一个请求会以新设置重新启动它。daemon 退出时，尚未回复的 petition 会丢失。
+- `bin/im-relay stop` 手动停止 daemon，例如在 `npm run build` 之后。
+
+## 致谢
+
+起点是 [qpd-v/mcp-communicator-telegram](https://github.com/qpd-v/mcp-communicator-telegram)（ISC）。

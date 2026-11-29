@@ -1,28 +1,67 @@
 # im-relay-mcp
 
+English | [中文](README_zh.md)
+
 An MCP server that lets coding agents (Claude Code and the like) reach a human
 over instant messaging: report progress, send files, and ask a question and
 block until the human replies. Telegram and Slack are supported; each project
 picks where its messages go.
 
-## Tools
+## Design principles
 
-| Tool | What the agent gets |
-|---|---|
-| `petition_majesty(question)` | Blocks until you reply to the question, then returns your reply. |
-| `report_to_majesty(message)` | One-way message. |
-| `send_file(filePath, caption?)` | Sends a file. Relative paths resolve against the agent's working directory. |
+1. **Minimal features.** Only the few features that are needed and used often;
+   more features would make it harder to use, not easier.
+2. **Minimal interruption.** An agent can handle most things on its own most of
+   the time; human intervention is kept to a minimum.
+3. **The agent need not know how.** Which platform or channel a message goes
+   through is invisible to the agent. All it knows is that what it sends this
+   way reaches Your Majesty.
+4. **One interface.** Different IMs may implement the same feature in different
+   ways underneath, but the interface is the same for all of them. This follows
+   from principle 3.
 
-Messages and questions are limited to 400 characters, captions to 100, and
-files to 50 MB, and each session may send at most 5 messages per minute, on
-every platform. A call over a limit fails before anything is sent, with an
-error saying what to do instead.
+## Typical use
+
+You have many repos (projects). Which IM and which channel a project's messages
+go to rarely changes, but differs from project to project. Most of the time the
+traffic is one-way, agent to user (reports, `report_to_majesty`); now and then
+the agent needs the user to reply (waiting for the user's decision,
+`petition_majesty`). Hence each project sets its destination in its own
+`.mcp.json` (see [Using it in a project](#using-it-in-a-project)).
+
+## What the agent sees
+
+Server instructions:
+
+> Human-in-the-loop bridge to a real person over an instant-messaging chat. Each session may send at most 5 messages per minute, so combine updates rather than sending many small ones.
+
+Tools:
+
+- **`petition_majesty`**: Petition Your Majesty with a question and wait for the imperial reply (blocks you until Your Majesty replies)
+  - `question` (required): The question to petition Your Majesty with (max 400 characters)
+  - Result: the reply text, verbatim.
+- **`report_to_majesty`**: Report a message to Your Majesty (you will not receive a reply from Your Majesty)
+  - `message` (required): The message to report to Your Majesty (max 400 characters)
+  - Result: `Notification sent successfully. This is a one-way channel — you will NOT receive a reply from Your Majesty through this tool. If you need a response, use petition_majesty instead.`
+- **`send_file`**: Send a file to Your Majesty (max 50 MB)
+  - `filePath` (required): The path to the file to send
+  - `caption`: Optional caption shown under the file (max 100 characters)
+  - Result: `File sent successfully`
+
+A call over a limit sends nothing and returns an error such as:
+
+```
+"message" is 450 characters, over the limit of 400. Keep it short; put the details in a file and send it with send_file.
+too many messages: 5 in the last minute, limit 5. Combine what you have into one message, or wait 42 s.
+```
+
+## What the user sees
 
 A question is posted as `#needs_reply` followed by the text. Only a reply to
 that message answers it: Telegram's **Reply**, or a reply in the message's
-**thread** on Slack (direct messages have threads too). Anyone in the chat may
-answer, so others can handle questions while you are away. Other messages are
-ignored. Once the agent has your answer, your reply gets a 👌.
+**thread** on Slack. Anyone in the chat may answer, so others can handle
+questions while the user is away. Other messages are ignored. Once the agent
+has the user's reply, that reply gets a 👌.
 
 ## Setup
 
