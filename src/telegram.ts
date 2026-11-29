@@ -15,7 +15,7 @@ interface Message {
   chat: { id: number };
   text?: string;
   caption?: string;
-  reply_to_message?: { message_id: number };
+  reply_to_message?: { message_id: number; from?: { id: number } };
 }
 
 interface Update {
@@ -23,9 +23,9 @@ interface Update {
   message?: Message;
 }
 
-// A reply is a message sent with Telegram's Reply on one of our messages.
-export function telegramReply(message: Message | undefined): Reply | null {
-  if (!message?.reply_to_message) return null;
+// A reply is a message sent with Telegram's Reply on a message our bot posted.
+export function telegramReply(message: Message | undefined, botId: string): Reply | null {
+  if (!message?.reply_to_message || String(message.reply_to_message.from?.id) !== botId) return null;
   let text = message.text ?? message.caption ?? '';
   const attached = ['photo', 'document', 'video', 'voice', 'audio'].some(kind => kind in message);
   if (attached) text = `${text}\n${ATTACHMENT_NOTE}`.trim();
@@ -83,7 +83,8 @@ export class Telegram implements Transport {
         lastError = '';
         for (const update of updates) {
           offset = update.update_id + 1;
-          const reply = telegramReply(update.message);
+          // A bot token starts with the bot's user id.
+          const reply = telegramReply(update.message, this.token.split(':')[0]);
           if (reply) this.onReply(reply);
         }
       } catch (err) {

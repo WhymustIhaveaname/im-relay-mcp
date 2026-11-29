@@ -128,12 +128,14 @@ export class Relay {
         return;
       }
       const session = this.store.sessionOf(platform, reply.chat, reply.questionId);
+      const transport = this.transports[platform]!;
       if (!session) {
-        log(`${platform}: reply ${preview(reply.text)} is to no message of ours; ignored`);
+        log(`${platform}: reply ${preview(reply.text)} is to a message with no known session; not delivered`);
+        void this.react(transport, reply, 'gone');
         return;
       }
       log(`${platform}: reply ${preview(reply.text)} goes to session ${session}`);
-      void this.forward(this.transports[platform]!, reply, session);
+      void this.forward(transport, reply, session);
     };
   }
 

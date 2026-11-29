@@ -3,29 +3,31 @@ const assert = require('node:assert/strict');
 const { telegramReply } = require('../build/telegram.js');
 const { slackReply } = require('../build/slack.js');
 
-test('Telegram: only a Reply with text counts', () => {
-  const reply = { message_id: 9, chat: { id: 42 }, text: 'yes', reply_to_message: { message_id: 7 } };
-  assert.deepEqual(telegramReply(reply), { chat: '42', questionId: '7', messageId: '9', text: 'yes' });
-  assert.equal(telegramReply({ message_id: 9, chat: { id: 42 }, text: 'yes' }), null);
-  assert.equal(telegramReply({ ...reply, text: undefined }), null);
+test('Telegram: only a Reply to a message of our bot counts', () => {
+  const reply = { message_id: 9, chat: { id: 42 }, text: 'yes', reply_to_message: { message_id: 7, from: { id: 5 } } };
+  assert.deepEqual(telegramReply(reply, '5'), { chat: '42', questionId: '7', messageId: '9', text: 'yes' });
+  assert.equal(telegramReply({ ...reply, reply_to_message: { message_id: 7, from: { id: 6 } } }, '5'), null, "another's message");
+  assert.equal(telegramReply({ message_id: 9, chat: { id: 42 }, text: 'yes' }, '5'), null, 'not a Reply');
+  assert.equal(telegramReply({ ...reply, text: undefined }, '5'), null);
 });
 
-test('Slack: anyone but a bot replying in the thread counts', () => {
-  const event = { type: 'message', channel: 'D1', user: 'U1', text: 'a &lt;b&gt; &amp; <https://x.org|x>', ts: '2.0', thread_ts: '1.0' };
-  assert.deepEqual(slackReply(event), {
+test('Slack: anyone but a bot replying in the thread of our bot counts', () => {
+  const event = { type: 'message', channel: 'D1', user: 'U1', text: 'a &lt;b&gt; &amp; <https://x.org|x>', ts: '2.0', thread_ts: '1.0', parent_user_id: 'UBOT' };
+  assert.deepEqual(slackReply(event, 'UBOT'), {
     chat: 'D1', questionId: '1.0', messageId: '2.0', text: 'a <b> & https://x.org',
   });
-  assert.ok(slackReply({ ...event, user: 'U2' }), 'someone else');
-  assert.equal(slackReply({ ...event, thread_ts: undefined }), null, 'top-level message');
-  assert.equal(slackReply({ ...event, thread_ts: '2.0' }), null, 'thread parent');
-  assert.equal(slackReply({ ...event, subtype: 'message_changed' }), null, 'edit');
-  assert.equal(slackReply({ ...event, bot_id: 'B1' }), null, 'bot');
-  assert.ok(slackReply({ ...event, subtype: 'thread_broadcast' }), 'reply also sent to channel');
+  assert.ok(slackReply({ ...event, user: 'U2' }, 'UBOT'), 'someone else');
+  assert.equal(slackReply({ ...event, parent_user_id: 'U9' }, 'UBOT'), null, "a colleague's thread");
+  assert.equal(slackReply({ ...event, thread_ts: undefined }, 'UBOT'), null, 'top-level message');
+  assert.equal(slackReply({ ...event, thread_ts: '2.0' }, 'UBOT'), null, 'thread parent');
+  assert.equal(slackReply({ ...event, subtype: 'message_changed' }, 'UBOT'), null, 'edit');
+  assert.equal(slackReply({ ...event, bot_id: 'B1' }, 'UBOT'), null, 'bot');
+  assert.ok(slackReply({ ...event, subtype: 'thread_broadcast' }, 'UBOT'), 'reply also sent to channel');
 });
 
 test('replies with attachments still answer, with a note', () => {
-  const photo = { message_id: 9, chat: { id: 42 }, caption: 'see', photo: [{}], reply_to_message: { message_id: 7 } };
-  assert.match(telegramReply(photo).text, /^see\n\(This reply came with an attachment/);
-  const file = { type: 'message', subtype: 'file_share', channel: 'D1', user: 'U1', text: '', files: [{}], ts: '2.0', thread_ts: '1.0' };
-  assert.match(slackReply(file).text, /^\(This reply came with an attachment/);
+  const photo = { message_id: 9, chat: { id: 42 }, caption: 'see', photo: [{}], reply_to_message: { message_id: 7, from: { id: 5 } } };
+  assert.match(telegramReply(photo, '5').text, /^see\n\(This reply came with an attachment/);
+  const file = { type: 'message', subtype: 'file_share', channel: 'D1', user: 'U1', text: '', files: [{}], ts: '2.0', thread_ts: '1.0', parent_user_id: 'UBOT' };
+  assert.match(slackReply(file, 'UBOT').text, /^\(This reply came with an attachment/);
 });

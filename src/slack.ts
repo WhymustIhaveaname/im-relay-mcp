@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { SocketModeClient, LogLevel as SocketLogLevel } from '@slack/socket-mode';
 import { LogLevel, WebClient } from '@slack/web-api';
-import { ATTACHMENT_NOTE, QUESTION_TAG, Reaction, Reply, ReplyHandler, Transport, log } from './transport';
+import { ATTACHMENT_NOTE, QUESTION_TAG, Reaction, Reply, ReplyHandler, Transport, log, sleep } from './transport';
 
 const CONNECT_WAIT_MS = 30_000;
 
@@ -14,6 +14,7 @@ interface MessageEvent {
   text?: string;
   ts: string;
   thread_ts?: string;
+  parent_user_id?: string;
   files?: unknown[];
 }
 
@@ -31,14 +32,14 @@ function unescape(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-// A reply is a message from anyone but a bot inside the thread of one of our
-// messages. Edits, deletions and other subtypes are not replies; a reply also
-// sent to the channel ("thread_broadcast") or carrying files still is.
-export function slackReply(event: MessageEvent): Reply | null {
+// A reply is a message from anyone but a bot inside the thread of a message
+// our bot posted. Edits, deletions and other subtypes are not replies; a reply
+// also sent to the channel ("thread_broadcast") or carrying files still is.
+export function slackReply(event: MessageEvent, botUserId: string | undefined): Reply | null {
   if (event.type !== 'message') return null;
   if (event.subtype && event.subtype !== 'thread_broadcast' && event.subtype !== 'file_share') return null;
   if (event.bot_id) return null;
-  if (!event.thread_ts || event.thread_ts === event.ts) return null;
+  if (!event.thread_ts || event.thread_ts === event.ts || event.parent_user_id !== botUserId) return null;
   let text = unescape(event.text ?? '');
   if (event.files?.length) text = `${text}\n${ATTACHMENT_NOTE}`.trim();
   if (!text) return null;
@@ -49,6 +50,7 @@ export class Slack implements Transport {
   private readonly web: WebClient;
   private readonly socket: SocketModeClient;
   private connected: Promise<unknown> | undefined;
+  private botUserId: string | undefined;
 
   constructor(botToken: string, appToken: string, private readonly onReply: ReplyHandler) {
     // No retries: a retried chat.postMessage can post a question twice, and
@@ -56,7 +58,7 @@ export class Slack implements Transport {
     this.web = new WebClient(botToken, { logLevel: LogLevel.WARN, timeout: 120_000, retryConfig: { retries: 0 } });
     this.socket = new SocketModeClient({ appToken, logLevel: SocketLogLevel.WARN });
     this.socket.on('message', ({ ack, event }: { ack: () => Promise<void>; event: MessageEvent }) => {
-      const reply = slackReply(event);
+      const reply = slackReply(event, this.botUserId);
       if (reply) this.onReply(reply);
       // An unacknowledged event is redelivered, and a second copy of a reply
       // matches no petition, so a failed ack is harmless.
@@ -67,7 +69,10 @@ export class Slack implements Transport {
   start(): void {
     // The socket client keeps retrying a lost connection by itself; start()
     // only rejects on errors retrying cannot fix, such as a revoked token.
-    this.connected = this.socket.start();
+    this.connected = Promise.all([
+      this.socket.start(),
+      this.web.auth.test().then(auth => (this.botUserId = auth.user_id)),
+    ]);
     this.connected.then(
       () => log('slack: connected'),
       err => log('slack: cannot connect:', (err as Error).message),
@@ -115,10 +120,20 @@ export class Slack implements Transport {
       filename: path.basename(filePath),
       initial_comment: caption === undefined ? undefined : escape(caption),
     });
-    // Slack shares an uploaded file asynchronously, so the message carrying it
-    // may not be known yet.
-    const shares = res.files[0]?.files?.[0]?.shares as Record<string, Record<string, { ts?: string }[]>> | undefined;
-    return (shares?.private?.[chat] ?? shares?.public?.[chat])?.[0]?.ts;
+    // Slack posts the message carrying the file asynchronously and does not
+    // say which it is; find it in the channel's latest messages.
+    const fileId = res.files[0]?.files?.[0]?.id;
+    try {
+      for (let attempt = 0; fileId && attempt < 10; attempt++) {
+        const { messages } = await this.web.conversations.history({ channel: chat, limit: 10 });
+        const message = messages?.find(m => m.files?.some(f => f.id === fileId));
+        if (message?.ts) return message.ts;
+        await sleep(1_000);
+      }
+    } catch (err) {
+      log('slack: cannot find the message carrying a file:', (err as Error).message);
+    }
+    return undefined;
   }
 
   async react(chat: string, messageId: string, reaction: Reaction): Promise<void> {

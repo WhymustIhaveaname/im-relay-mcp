@@ -189,7 +189,7 @@ test('the first reply answers a waiting petition, later ones go to the session',
   assert.deepEqual((await listening).response, { text: 'actually B' });
 });
 
-test('replies to messages that are not ours, or older than a week, are ignored', async () => {
+test('a reply to a message with no known session, e.g. older than a week, gets the gone reaction', async () => {
   const slack = new FakeTransport();
   const store = new Store(':memory:', 7);
   const relay = new Relay({ slack }, { ...limits(), store });
@@ -201,7 +201,7 @@ test('replies to messages that are not ours, or older than a week, are ignored',
     Date.now = realNow;
   }
   assert.equal(store.sessionOf('slack', 'D1', 'm1'), undefined);
-  relay.replyHandler('slack')({ chat: 'D1', questionId: 'x9', messageId: 'r1', text: 'hi' });
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'm1', messageId: 'r1', text: 'hi' });
   await new Promise(r => setTimeout(r, 100));
-  assert.deepEqual(slack.reactions, []);
+  assert.deepEqual(slack.reactions, [{ chat: 'D1', messageId: 'r1', reaction: 'gone' }]);
 });
