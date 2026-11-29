@@ -37,12 +37,12 @@ Server instructions:
 
 Tools:
 
-- **`petition_majesty`**: Petition Your Majesty with a question and wait for the imperial reply (blocks you until Your Majesty replies)
-  - `question` (required): The question to petition Your Majesty with (max 400 characters)
-  - Result: the reply text, verbatim.
 - **`report_to_majesty`**: Report a message to Your Majesty (you will not receive a reply from Your Majesty)
   - `message` (required): The message to report to Your Majesty (max 400 characters)
   - Result: `Notification sent successfully. This is a one-way channel — you will NOT receive a reply from Your Majesty through this tool. If you need a response, use petition_majesty instead.`
+- **`petition_majesty`**: Petition Your Majesty with a question and wait for the imperial reply (blocks you until Your Majesty replies)
+  - `question` (required): The question to petition Your Majesty with (max 400 characters)
+  - Result: the reply text, verbatim.
 - **`send_file`**: Send a file to Your Majesty (max 50 MB)
   - `filePath` (required): The path to the file to send
   - `caption`: Optional caption shown under the file (max 100 characters)
@@ -56,6 +56,8 @@ too many messages: 5 in the last minute, limit 5
 ```
 
 ## What the user sees
+
+A report arrives as an ordinary message.
 
 A question is posted as `#needs_reply` followed by the text. Only a reply to
 that message answers it: Telegram's **Reply**, or a reply in the message's

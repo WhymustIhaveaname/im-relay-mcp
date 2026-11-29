@@ -23,12 +23,12 @@ server instructions：
 
 工具：
 
-- **`petition_majesty`**：Petition Your Majesty with a question and wait for the imperial reply (blocks you until Your Majesty replies)
-  - `question`（必填）：The question to petition Your Majesty with (max 400 characters)
-  - 返回：回复原文。
 - **`report_to_majesty`**：Report a message to Your Majesty (you will not receive a reply from Your Majesty)
   - `message`（必填）：The message to report to Your Majesty (max 400 characters)
   - 返回：`Notification sent successfully. This is a one-way channel — you will NOT receive a reply from Your Majesty through this tool. If you need a response, use petition_majesty instead.`
+- **`petition_majesty`**：Petition Your Majesty with a question and wait for the imperial reply (blocks you until Your Majesty replies)
+  - `question`（必填）：The question to petition Your Majesty with (max 400 characters)
+  - 返回：回复原文。
 - **`send_file`**：Send a file to Your Majesty (max 50 MB)
   - `filePath`（必填）：The path to the file to send
   - `caption`：Optional caption shown under the file (max 100 characters)
@@ -42,6 +42,8 @@ too many messages: 5 in the last minute, limit 5
 ```
 
 ## 用户看到的
+
+汇报以普通消息的形式发到 chat 里。
 
 问题发出时以 `#needs_reply` 开头，后面是问题正文。只有回复这条消息才算作答：Telegram 上用 **Reply**，Slack 上在这条消息的 **thread** 里回复。chat 里的任何人都可以作答，这样圣人不在时别人也能代为处理。其他消息一律忽略。agent 拿到用户的回复后，该回复上会出现 👌。
 
