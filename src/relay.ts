@@ -243,7 +243,7 @@ export class Relay {
           const { text, afterFlush } = await this.callTool(request.params, session, signal);
           return { ...respond({ content: [{ type: 'text', text }] }), afterFlush };
         } catch (err) {
-          const message = (err as Error).message;
+          const message = isTimeout(err) ? 'Operation timeout' : (err as Error).message;
           log(`${request.params?.name} failed: ${message}`);
           return respond({ content: [{ type: 'text', text: message }], isError: true });
         } finally {
@@ -346,6 +346,14 @@ export class Relay {
       }
     }
   }
+}
+
+// A timeout leaves open whether the message went out, so the agent is told
+// only that. Telegram's fetch and the Slack SDK (which wraps it) both throw a
+// TimeoutError when the wait runs out.
+function isTimeout(err: unknown): boolean {
+  const e = err as { name?: string; original?: { name?: string } };
+  return e?.name === 'TimeoutError' || e?.original?.name === 'TimeoutError';
 }
 
 function requireText(args: Record<string, unknown>, name: string, maxChars = Infinity): string {

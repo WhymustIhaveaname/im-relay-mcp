@@ -251,3 +251,16 @@ test('a reply the client could not put in the inbox, or never confirmed, gets th
   await new Promise(r => setTimeout(r, 150));
   assert.deepEqual(slack.reactions.map(r => [r.messageId, r.reaction]), [['r1', 'failed'], ['r2', 'failed']]);
 });
+
+test('a send that times out reads as a plain timeout, claiming neither success nor failure', async () => {
+  for (const timeout of [
+    new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+    Object.assign(new Error('A request error occurred: The operation was aborted due to timeout'), { original: { name: 'TimeoutError' } }),
+  ]) {
+    const slow = new FakeTransport();
+    slow.send = async () => { throw timeout; };
+    const relay = new Relay({ slack: slow }, limits());
+    const outcome = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), session('a'), alive());
+    assert.equal(text(outcome), 'Operation timeout');
+  }
+});
