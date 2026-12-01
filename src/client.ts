@@ -1,7 +1,7 @@
 // The stdio MCP server an agent launches. It forwards each JSON-RPC message
 // to the shared daemon, starting the daemon if none is running.
 //
-//   im-relay [--to telegram:<chat_id> | --to slack:<channel_id>]
+//   im-relay [--to telegram:<chat_id> | --to slack:<channel_id>] [--min-interval <s>] [--max-per-hour <n>]
 //   im-relay stop
 import { spawn } from 'child_process';
 import * as crypto from 'crypto';
@@ -17,15 +17,18 @@ const SPAWN_WAIT_MS = 10_000;
 
 const config = loadConfig();
 const argv = process.argv.slice(2);
-const toFlag = argv.indexOf('--to');
-// A --to without a value must not fall back to DEFAULT_TO.
-const to = toFlag >= 0 ? argv[toFlag + 1] ?? '' : config.defaultTo ?? '';
+// A flag given without a value reads as '' and must not fall back to .env.
+const flag = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] ?? '' : undefined);
+const to = flag('--to') ?? config.defaultTo ?? '';
 
 const headers = {
   'Content-Type': 'application/json',
   // Claude Code's own session id, so replies can still find a resumed session.
   'X-Relay-Session': process.env.CLAUDE_CODE_SESSION_ID ?? crypto.randomUUID(),
   'X-Relay-To': encodeURIComponent(to),
+  // The project's rate limits, if its .mcp.json sets them; .env's otherwise.
+  'X-Relay-Min-Interval': encodeURIComponent(flag('--min-interval') ?? ''),
+  'X-Relay-Max-Per-Hour': encodeURIComponent(flag('--max-per-hour') ?? ''),
   'X-Relay-Cwd': encodeURIComponent(process.cwd()),
 };
 

@@ -17,7 +17,15 @@ class FakeTransport {
   async react(chat, messageId, reaction) { this.reactions.push({ chat, messageId, reaction }); }
 }
 
-const limits = () => ({ maxPendingPerSession: Infinity, petitionTimeoutMs: 0, store: new Store(':memory:', 7), inboxWaitMs: 50, confirmWaitMs: 50 });
+const limits = () => ({
+  maxPendingPerSession: Infinity,
+  petitionTimeoutMs: 0,
+  store: new Store(':memory:', 7),
+  inboxWaitMs: 50,
+  confirmWaitMs: 50,
+  minMessageIntervalS: 0,
+  maxMessagesPerHour: 1000,
+});
 const session = (id, to = 'slack:D1', cwd = '/') => ({ id, to, cwd });
 const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
 const alive = () => new AbortController().signal;
@@ -140,19 +148,41 @@ test('tool descriptions state the limits', async () => {
   assert.match(described, /max 50 MB/);
 });
 
-test('one session may send 5 messages a minute, of any kind', async () => {
+test('messages must be a minimum gap apart; the project setting overrides .env', async () => {
+  const relay = new Relay({ slack: new FakeTransport() }, { ...limits(), minMessageIntervalS: 60 });
+  const report = (id, s) => relay.handle(call(id, 'report_to_majesty', { message: 'x' }), s, alive());
+  await report(1, session('a'));
+  assert.match(text(await report(2, session('a'))), /^too soon: the last message was 0 s ago, the minimum gap is 60 s$/);
+  const project = { ...session('b'), minInterval: '0' };
+  await report(3, project);
+  assert.notEqual((await report(4, project)).response.result.isError, true);
+});
+
+test('an hourly limit applies to all kinds of messages, raised by each delivered message from Your Majesty', async () => {
   const slack = new FakeTransport();
   const relay = new Relay({ slack }, limits());
-  for (let i = 1; i <= 5; i++) {
-    const outcome = await relay.handle(call(i, 'report_to_majesty', { message: `m${i}` }), session('a'), alive());
-    assert.notEqual(outcome.response.result.isError, true);
-  }
-  const sixth = await relay.handle(call(6, 'petition_majesty', { question: 'q' }), session('a'), alive());
-  assert.match(text(sixth), /too many messages: 5 in the last minute, limit 5/);
-  assert.equal(relay.petitions.pending('a'), 0);
-  const other = await relay.handle(call(1, 'report_to_majesty', { message: 'b' }), session('b'), alive());
+  const s = { ...session('a'), maxPerHour: '2' };
+  await relay.handle(call(1, 'report_to_majesty', { message: 'm1' }), s, alive());
+  const petition = relay.handle(call(2, 'petition_majesty', { question: 'q?' }), s, alive());
+  await new Promise(setImmediate);
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'q2', messageId: 'r1', text: 'yes' });
+  await petition;
+  assert.match(text(await relay.handle(call(3, 'send_file', { filePath: __filename }), s, alive())),
+    /^too many messages: 2 in the last hour, limit 2$/, 'a petition answer is no bonus');
+  const listening = relay.nextReply(s, alive());
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'm1', messageId: 'r2', text: 'one more' });
+  relay.confirm((await listening).response.id, true);
+  assert.notEqual((await relay.handle(call(4, 'report_to_majesty', { message: 'm3' }), s, alive())).response.result.isError, true);
+  assert.match(text(await relay.handle(call(5, 'report_to_majesty', { message: 'm4' }), s, alive())),
+    /^too many messages: 3 in the last hour, limit 3 \(2, plus 1 for messages from Your Majesty\)$/);
+  const other = await relay.handle(call(1, 'report_to_majesty', { message: 'b' }), { ...session('b'), maxPerHour: '2' }, alive());
   assert.notEqual(other.response.result.isError, true, 'other sessions are unaffected');
-  assert.equal(slack.sent.length, 6);
+});
+
+test('a bad project rate setting is reported on use', async () => {
+  const relay = new Relay({ slack: new FakeTransport() }, limits());
+  const outcome = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), { ...session('a'), maxPerHour: 'lots' }, alive());
+  assert.equal(text(outcome), '--max-per-hour must be a nonnegative integer, not "lots"');
 });
 
 test('a reply to any of our messages goes to the session that sent it', async () => {

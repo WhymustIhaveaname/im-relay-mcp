@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Platform, parseDestination } from './config';
+import { Platform, parseCount, parseDestination } from './config';
 import { PetitionAborted, Petitions } from './petitions';
 import type { Store } from './store';
 import { Reaction, Reply, Transport, log, preview, sleep } from './transport';
@@ -16,8 +16,6 @@ const ACK_RETRY_DELAY_MS = 60_000;
 const MAX_MESSAGE_CHARS = 400;
 const MAX_CAPTION_CHARS = 100;
 const MAX_FILE_BYTES = 50_000_000;
-// Messages of all kinds one session may send per minute.
-const MAX_MESSAGES_PER_MINUTE = 5;
 // How long a reply waits for its session to be listening before it counts
 // the session as gone. A live session is back within milliseconds.
 const INBOX_WAIT_MS = 5_000;
@@ -31,6 +29,9 @@ export interface Session {
   to: string;
   // Working directory of the agent; relative file paths resolve against it.
   cwd: string;
+  // The project's --min-interval and --max-per-hour; empty to use .env's.
+  minInterval?: string;
+  maxPerHour?: string;
 }
 
 export interface Outcome {
@@ -105,15 +106,22 @@ export class Relay {
   // Requests that can still be cancelled, keyed by session and JSON-RPC id:
   // ids are only unique within one session.
   private readonly cancellers = new Map<string, AbortController>();
-  // When each session sent its recent messages, for the rate limit.
+  // When each session sent its messages, and when it was sent one by Your
+  // Majesty, within the last hour; for the rate limit.
   private readonly sentAt = new Map<string, number[]>();
+  private readonly heardAt = new Map<string, number[]>();
   // Sessions listening for replies to their messages, by session id.
   private readonly listeners = new Map<string, (reply: InboxItem | null) => void>();
   // Replies handed to a client and not yet confirmed, by item id.
-  private readonly unconfirmed = new Map<string, { transport: Transport; reply: Reply; timer: NodeJS.Timeout }>();
+  private readonly unconfirmed = new Map<
+    string,
+    { transport: Transport; reply: Reply; session: string; timer: NodeJS.Timeout }
+  >();
   private readonly store: Store;
   private readonly inboxWaitMs: number;
   private readonly confirmWaitMs: number;
+  private readonly minMessageIntervalS: number;
+  private readonly maxMessagesPerHour: number;
 
   constructor(
     private readonly transports: Partial<Record<Platform, Transport>>,
@@ -121,6 +129,8 @@ export class Relay {
       maxPendingPerSession: number;
       petitionTimeoutMs: number;
       store: Store;
+      minMessageIntervalS: number;
+      maxMessagesPerHour: number;
       inboxWaitMs?: number;
       confirmWaitMs?: number;
     },
@@ -129,6 +139,8 @@ export class Relay {
     this.store = options.store;
     this.inboxWaitMs = options.inboxWaitMs ?? INBOX_WAIT_MS;
     this.confirmWaitMs = options.confirmWaitMs ?? CONFIRM_WAIT_MS;
+    this.minMessageIntervalS = options.minMessageIntervalS;
+    this.maxMessagesPerHour = options.maxMessagesPerHour;
   }
 
   // A reply answers the petition it replies to if one is waiting; otherwise
@@ -169,7 +181,7 @@ export class Relay {
     this.listeners.delete(session);
     const id = crypto.randomUUID();
     const timer = setTimeout(() => this.confirm(id, false, 'no confirmation from the session'), this.confirmWaitMs);
-    this.unconfirmed.set(id, { transport, reply, timer });
+    this.unconfirmed.set(id, { transport, reply, session, timer });
     listener({ id, text: reply.text });
   }
 
@@ -179,7 +191,8 @@ export class Relay {
     if (!item) return;
     this.unconfirmed.delete(id);
     clearTimeout(item.timer);
-    if (!ok) log(`delivering reply ${preview(item.reply.text)} failed: ${error}`);
+    if (ok) this.heardAt.set(item.session, [...(this.heardAt.get(item.session) ?? []), Date.now()]);
+    else log(`delivering reply ${preview(item.reply.text)} failed: ${error}`);
     void this.react(item.transport, item.reply, ok ? 'received' : 'failed');
   }
 
@@ -299,14 +312,27 @@ export class Relay {
     }
   }
 
+  // Each message must come at least the minimum gap after the last one, and
+  // no more than the hourly limit may go out in any hour; every message from
+  // Your Majesty delivered to the session in that hour raises the limit by one.
   private countMessage(session: Session): void {
+    const minGapS = parseCount('--min-interval', session.minInterval, this.minMessageIntervalS);
+    const perHour = parseCount('--max-per-hour', session.maxPerHour, this.maxMessagesPerHour);
     const now = Date.now();
-    const recent = (this.sentAt.get(session.id) ?? []).filter(at => now - at < 60_000);
-    if (recent.length >= MAX_MESSAGES_PER_MINUTE) {
-      throw new Error(`too many messages: ${recent.length} in the last minute, limit ${MAX_MESSAGES_PER_MINUTE}`);
+    const lastHour = (times: number[] | undefined) => (times ?? []).filter(at => now - at < 3_600_000);
+    const sent = lastHour(this.sentAt.get(session.id));
+    const heard = lastHour(this.heardAt.get(session.id));
+    this.heardAt.set(session.id, heard);
+    const last = sent.at(-1);
+    if (last !== undefined && now - last < minGapS * 1000) {
+      throw new Error(`too soon: the last message was ${Math.floor((now - last) / 1000)} s ago, the minimum gap is ${minGapS} s`);
     }
-    recent.push(now);
-    this.sentAt.set(session.id, recent);
+    const limit = perHour + heard.length;
+    if (sent.length >= limit) {
+      const bonus = heard.length ? ` (${perHour}, plus ${heard.length} for messages from Your Majesty)` : '';
+      throw new Error(`too many messages: ${sent.length} in the last hour, limit ${limit}${bonus}`);
+    }
+    this.sentAt.set(session.id, [...sent, now]);
   }
 
   private async react(transport: Transport, reply: Reply, reaction: Reaction): Promise<void> {

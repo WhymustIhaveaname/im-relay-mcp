@@ -22,6 +22,8 @@ export interface Config {
   maxPendingPerSession: number;
   petitionTimeoutMs: number;
   rememberMessagesDays: number;
+  minMessageIntervalS: number;
+  maxMessagesPerHour: number;
 }
 
 export function parseConfig(env: Record<string, string | undefined>): Config {
@@ -33,7 +35,11 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     defaultTo: get('DEFAULT_TO'),
     maxPendingPerSession: parseLimit(get('MAX_PENDING_PETITIONS_PER_SESSION')),
     petitionTimeoutMs: parseTimeout(get('PETITION_TIMEOUT_MS')),
-    rememberMessagesDays: parseDays(get('REMEMBER_MESSAGES_DAYS')),
+    // How long replies to a sent message still reach the session that sent it.
+    rememberMessagesDays: parseCount('REMEMBER_MESSAGES_DAYS', get('REMEMBER_MESSAGES_DAYS'), 7),
+    // Defaults for every session; a project's --min-interval / --max-per-hour override them.
+    minMessageIntervalS: parseCount('MIN_MESSAGE_INTERVAL_S', get('MIN_MESSAGE_INTERVAL_S'), 60),
+    maxMessagesPerHour: parseCount('MAX_MESSAGES_PER_HOUR', get('MAX_MESSAGES_PER_HOUR'), 5),
   };
   if (Boolean(config.slackBotToken) !== Boolean(config.slackAppToken)) {
     throw new Error('Slack needs both SLACK_BOT_TOKEN and SLACK_APP_TOKEN');
@@ -67,10 +73,9 @@ function parseTimeout(raw: string | undefined): number {
   return Number(raw);
 }
 
-// How long replies to a sent message still reach the session that sent it.
-function parseDays(raw: string | undefined): number {
-  if (!raw) return 7;
-  if (!/^\d+$/.test(raw)) throw new Error('REMEMBER_MESSAGES_DAYS must be a nonnegative integer');
+export function parseCount(name: string, raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  if (!/^\d+$/.test(raw)) throw new Error(`${name} must be a nonnegative integer, not "${raw}"`);
   return Number(raw);
 }
 

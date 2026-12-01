@@ -61,7 +61,8 @@ A call over a limit sends nothing and returns an error such as:
 
 ```
 "message" is 450 characters, over the limit of 400
-too many messages: 5 in the last minute, limit 5
+too soon: the last message was 23 s ago, the minimum gap is 60 s
+too many messages: 7 in the last hour, limit 7 (5, plus 2 for messages from Your Majesty)
 ```
 
 ## What the user sees
@@ -163,6 +164,12 @@ In the project's `.mcp.json`:
 
 `--to` is `telegram:<chat_id>` or `slack:<channel_id>`. Without it the project
 uses `DEFAULT_TO` from `.env`.
+
+Each agent session may send a message at most every 60 s and at most 5 in any
+hour; every message from you delivered to it in that hour allows one more.
+Reports, petitions and files all count. `MIN_MESSAGE_INTERVAL_S` and
+`MAX_MESSAGES_PER_HOUR` in `.env` change the defaults, and a project overrides
+them with `"args": [..., "--min-interval", "30", "--max-per-hour", "10"]`.
 
 ## How it runs
 

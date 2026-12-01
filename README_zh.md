@@ -47,7 +47,8 @@ server instructions：
 
 ```
 "message" is 450 characters, over the limit of 400
-too many messages: 5 in the last minute, limit 5
+too soon: the last message was 23 s ago, the minimum gap is 60 s
+too many messages: 7 in the last hour, limit 7 (5, plus 2 for messages from Your Majesty)
 ```
 
 ## 用户看到的
@@ -134,6 +135,8 @@ Socket Mode 不需要公网 URL。
 ```
 
 `--to` 的格式是 `telegram:<chat_id>` 或 `slack:<channel_id>`。不写 `--to` 时使用 `.env` 里的 `DEFAULT_TO`。
+
+每个 agent session 两条消息之间至少隔 60 秒，任意一小时内最多发 5 条；这一小时里用户每送达给它一条消息，配额就多一条。汇报、提问、文件都算。`.env` 里的 `MIN_MESSAGE_INTERVAL_S` 和 `MAX_MESSAGES_PER_HOUR` 改默认值，项目可以用 `"args": [..., "--min-interval", "30", "--max-per-hour", "10"]` 覆盖。
 
 ## 运行方式
 
