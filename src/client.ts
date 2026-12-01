@@ -71,7 +71,9 @@ function spawnDaemon(): void {
   };
   // A systemd unit of its own keeps the daemon out of this session's cgroup,
   // so killing the session as a whole does not take the daemon with it.
-  // Without a systemd user manager, fall back to a plain detached process.
+  // Only without systemd-run fall back to a plain detached process: when it
+  // fails, it is usually because another client's spawn already created the
+  // unit, and a detached daemon could then win the lock instead.
   const run = spawn(
     'systemd-run',
     ['--user', '--quiet', '--collect', '--unit=im-relay', `--working-directory=${PACKAGE_ROOT}`,
@@ -79,7 +81,6 @@ function spawnDaemon(): void {
     { stdio: 'ignore' },
   );
   run.on('error', spawnDetached);
-  run.on('exit', code => code && spawnDetached());
 }
 
 // A refused connection means the request never reached a daemon, so retrying
