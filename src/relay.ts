@@ -21,6 +21,8 @@ const MAX_FILE_BYTES = 50_000_000;
 const INBOX_WAIT_MS = 5_000;
 // How long the session's client has to confirm it put a reply in the inbox.
 const CONFIRM_WAIT_MS = 10_000;
+// A report this soon after a reply was delivered to its session answers it.
+const ANSWER_WINDOW_MS = 60 * 60_000;
 
 // One MCP client session, as described by the stdio client's headers.
 export interface Session {
@@ -110,6 +112,9 @@ export class Relay {
   // Majesty, within the last hour; for the rate limit.
   private readonly sentAt = new Map<string, number[]>();
   private readonly heardAt = new Map<string, number[]>();
+  // The last reply delivered to each session, and when; the session's next
+  // message, if a report within the window, goes where that reply was.
+  private readonly lastHeard = new Map<string, { reply: Reply; at: number }>();
   // Sessions listening for replies to their messages, by session id.
   private readonly listeners = new Map<string, (reply: InboxItem | null) => void>();
   // Replies handed to a client and not yet confirmed, by item id.
@@ -191,8 +196,12 @@ export class Relay {
     if (!item) return;
     this.unconfirmed.delete(id);
     clearTimeout(item.timer);
-    if (ok) this.heardAt.set(item.session, [...(this.heardAt.get(item.session) ?? []), Date.now()]);
-    else log(`delivering reply ${preview(item.reply.text)} failed: ${error}`);
+    if (ok) {
+      this.heardAt.set(item.session, [...(this.heardAt.get(item.session) ?? []), Date.now()]);
+      this.lastHeard.set(item.session, { reply: item.reply, at: Date.now() });
+    } else {
+      log(`delivering reply ${preview(item.reply.text)} failed: ${error}`);
+    }
     void this.react(item.transport, item.reply, ok ? 'received' : 'failed');
   }
 
@@ -270,8 +279,8 @@ export class Relay {
       case 'report_to_majesty': {
         const message = requireText(args, 'message', MAX_MESSAGE_CHARS);
         log(`${session.to}: report ${preview(message)}`);
-        this.countMessage(session);
-        this.store.record(dest.platform, dest.chat, await transport.send(dest.chat, message), session.id);
+        const inReplyTo = this.countMessage(session);
+        this.store.record(dest.platform, dest.chat, await transport.send(dest.chat, message, inReplyTo), session.id);
         return { text: REPORT_SENT };
       }
       case 'petition_majesty': {
@@ -312,10 +321,13 @@ export class Relay {
     }
   }
 
-  // Each message must come at least the minimum gap after the last one, and
-  // no more than the hourly limit may go out in any hour; every message from
-  // Your Majesty delivered to the session in that hour raises the limit by one.
-  private countMessage(session: Session): void {
+  // Accounts for one more message from the session. Each message must come
+  // at least the minimum gap after the last one, and no more than the hourly
+  // limit may go out in any hour; every message from Your Majesty delivered to
+  // the session in that hour raises the limit by one. Returns the reply this
+  // message follows, if it is the session's first message within the window
+  // after one; only a report uses it.
+  private countMessage(session: Session): Reply | undefined {
     const minGapS = parseCount('--min-interval', session.minInterval, this.minMessageIntervalS);
     const perHour = parseCount('--max-per-hour', session.maxPerHour, this.maxMessagesPerHour);
     const now = Date.now();
@@ -333,6 +345,9 @@ export class Relay {
       throw new Error(`too many messages: ${sent.length} in the last hour, limit ${limit}${bonus}`);
     }
     this.sentAt.set(session.id, [...sent, now]);
+    const followed = this.lastHeard.get(session.id);
+    this.lastHeard.delete(session.id);
+    return followed && now - followed.at < ANSWER_WINDOW_MS ? followed.reply : undefined;
   }
 
   private async react(transport: Transport, reply: Reply, reaction: Reaction): Promise<void> {

@@ -112,8 +112,12 @@ export class Telegram implements Transport {
     }
   }
 
-  async send(chat: string, text: string): Promise<string> {
-    const message = await this.call<Message>('sendMessage', { chat_id: chat, text });
+  async send(chat: string, text: string, inReplyTo?: Reply): Promise<string> {
+    const message = await this.call<Message>('sendMessage', {
+      chat_id: chat,
+      text,
+      reply_parameters: inReplyTo && { message_id: Number(inReplyTo.messageId), allow_sending_without_reply: true },
+    });
     return String(message.message_id);
   }
 

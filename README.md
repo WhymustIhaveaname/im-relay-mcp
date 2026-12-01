@@ -78,8 +78,9 @@ A reply to any other message from the bot (a report, a file, or a question
 already answered) goes to the agent session that sent that message, even if
 the session is idle. It gets a 👌 once the session has it, a 👻 if that
 session is no longer running, or a 🤯 if it could not be delivered for any
-other reason. Messages older than `REMEMBER_MESSAGES_DAYS` (7 by default) are
-forgotten, and
+other reason. If the agent's next message within an hour is a report, it goes
+into that thread (on Telegram, as a Reply to yours). Messages older than
+`REMEMBER_MESSAGES_DAYS` (7 by default) are forgotten, and
 messages that are not replies are ignored.
 
 ## Setup

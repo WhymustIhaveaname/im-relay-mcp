@@ -2,7 +2,9 @@
 // for a conversation: a Telegram chat id or a Slack channel id. Sending
 // returns the id of the posted message, which replies are matched against.
 export interface Transport {
-  send(chat: string, text: string): Promise<string>;
+  // With `inReplyTo`, the message goes where that reply was: into its
+  // thread on Slack, as a Reply to it on Telegram.
+  send(chat: string, text: string, inReplyTo?: Reply): Promise<string>;
   ask(chat: string, text: string): Promise<string>;
   // Undefined when the platform does not say which message carries the file.
   sendFile(chat: string, filePath: string, caption?: string): Promise<string | undefined>;

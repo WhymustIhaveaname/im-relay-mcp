@@ -112,8 +112,13 @@ export class Slack implements Transport {
     await this.socket.disconnect();
   }
 
-  async send(chat: string, text: string): Promise<string> {
-    const res = await this.web.chat.postMessage({ channel: chat, text: escape(text), mrkdwn: false });
+  async send(chat: string, text: string, inReplyTo?: Reply): Promise<string> {
+    const res = await this.web.chat.postMessage({
+      channel: chat,
+      text: escape(text),
+      mrkdwn: false,
+      thread_ts: inReplyTo?.questionId,
+    });
     return res.ts as string;
   }
 

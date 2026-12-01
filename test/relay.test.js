@@ -11,7 +11,7 @@ class FakeTransport {
     this.sent = [];
     this.reactions = [];
   }
-  async send(chat, text) { this.sent.push({ chat, text }); return `m${this.sent.length}`; }
+  async send(chat, text, inReplyTo) { this.sent.push({ chat, text, ...(inReplyTo && { inReplyTo: inReplyTo.messageId }) }); return `m${this.sent.length}`; }
   async ask(chat, text) { this.sent.push({ chat, text }); return `q${this.sent.length}`; }
   async sendFile(chat, filePath, caption) { this.sent.push({ chat, filePath, caption }); return `f${this.sent.length}`; }
   async react(chat, messageId, reaction) { this.reactions.push({ chat, messageId, reaction }); }
@@ -263,4 +263,51 @@ test('a send that times out reads as a plain timeout, claiming neither success n
     const outcome = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), session('a'), alive());
     assert.equal(text(outcome), 'Operation timeout');
   }
+});
+
+// Delivers a reply to session 'a' through its inbox, as its client would confirm it.
+async function deliver(relay, questionId, messageId, text) {
+  const listening = relay.nextReply(session('a'), alive());
+  relay.replyHandler('slack')({ chat: 'D1', questionId, messageId, text });
+  relay.confirm((await listening).response.id, true);
+}
+
+test("a report right after a reply goes where the reply was; only that one report", async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, limits());
+  await relay.handle(call(1, 'report_to_majesty', { message: 'done' }), session('a'), alive());
+  await deliver(relay, 'm1', 'r1', 'why?');
+  await relay.handle(call(2, 'report_to_majesty', { message: 'because' }), session('a'), alive());
+  await relay.handle(call(3, 'report_to_majesty', { message: 'later news' }), session('a'), alive());
+  assert.deepEqual(slack.sent.map(m => [m.text, m.inReplyTo]), [['done', undefined], ['because', 'r1'], ['later news', undefined]]);
+});
+
+test('if the next message is a petition or a file, no report follows the reply', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, limits());
+  await relay.handle(call(1, 'report_to_majesty', { message: 'done' }), session('a'), alive());
+  await deliver(relay, 'm1', 'r1', 'why?');
+  await relay.handle(call(2, 'send_file', { filePath: __filename }), session('a'), alive());
+  await relay.handle(call(3, 'report_to_majesty', { message: 'news' }), session('a'), alive());
+  assert.equal(slack.sent.at(-1).inReplyTo, undefined);
+});
+
+test('a report more than an hour after the reply, or after a petition answer, starts afresh', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, limits());
+  await relay.handle(call(1, 'report_to_majesty', { message: 'done' }), session('a'), alive());
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() - 61 * 60_000;
+    await deliver(relay, 'm1', 'r1', 'why?');
+  } finally {
+    Date.now = realNow;
+  }
+  await relay.handle(call(2, 'report_to_majesty', { message: 'late' }), session('a'), alive());
+  const petition = relay.handle(call(3, 'petition_majesty', { question: 'A or B?' }), session('a'), alive());
+  await new Promise(setImmediate);
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'q3', messageId: 'r2', text: 'A' });
+  await petition;
+  await relay.handle(call(4, 'report_to_majesty', { message: 'doing A' }), session('a'), alive());
+  assert.deepEqual(slack.sent.filter(m => m.text !== 'A or B?').map(m => m.inReplyTo), [undefined, undefined, undefined]);
 });
