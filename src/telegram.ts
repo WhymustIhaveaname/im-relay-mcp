@@ -1,6 +1,17 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { ATTACHMENT_NOTE, QUESTION_TAG, Reaction, Reply, ReplyHandler, Transport, log, sleep } from './transport';
+import {
+  ATTACHMENT_NOTE,
+  QUESTION_TAG,
+  Reaction,
+  Reply,
+  ReplyHandler,
+  SEND_TIMEOUT_MS,
+  Transport,
+  UPLOAD_TIMEOUT_MS,
+  log,
+  sleep,
+} from './transport';
 
 const POLL_TIMEOUT_S = 30;
 const RETRY_DELAY_MS = 5_000;
@@ -45,7 +56,7 @@ export class Telegram implements Transport {
 
   // Every request carries its own timeout, so a dead connection can stall
   // the poll loop for at most one request.
-  private async call<T>(method: string, body: object | FormData, timeoutMs = 30_000): Promise<T> {
+  private async call<T>(method: string, body: object | FormData, timeoutMs = SEND_TIMEOUT_MS): Promise<T> {
     const isForm = body instanceof FormData;
     const res = await fetch(`https://api.telegram.org/bot${this.token}/${method}`, {
       method: 'POST',
@@ -122,7 +133,7 @@ export class Telegram implements Transport {
     const blob = await fs.openAsBlob(filePath, { type: 'application/octet-stream' });
     form.append('document', blob, path.basename(filePath));
     if (caption) form.append('caption', caption);
-    const message = await this.call<Message>('sendDocument', form, 10 * 60_000);
+    const message = await this.call<Message>('sendDocument', form, UPLOAD_TIMEOUT_MS);
     return String(message.message_id);
   }
 

@@ -30,6 +30,11 @@ export const QUESTION_TAG = '#needs_reply';
 // Appended to a reply that came with attachments, which are not forwarded.
 export const ATTACHMENT_NOTE = '(This reply came with an attachment, which was not forwarded.)';
 
+// How long to wait for the platform to answer. A timeout does not mean the
+// message was not delivered, so give a slow platform time to say for sure.
+export const SEND_TIMEOUT_MS = 120_000;
+export const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+
 export function log(...args: unknown[]): void {
   console.error(new Date().toISOString(), ...args);
 }

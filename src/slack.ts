@@ -1,7 +1,18 @@
 import * as path from 'path';
 import { SocketModeClient, LogLevel as SocketLogLevel } from '@slack/socket-mode';
 import { LogLevel, WebClient } from '@slack/web-api';
-import { ATTACHMENT_NOTE, QUESTION_TAG, Reaction, Reply, ReplyHandler, Transport, log, sleep } from './transport';
+import {
+  ATTACHMENT_NOTE,
+  QUESTION_TAG,
+  Reaction,
+  Reply,
+  ReplyHandler,
+  SEND_TIMEOUT_MS,
+  Transport,
+  UPLOAD_TIMEOUT_MS,
+  log,
+  sleep,
+} from './transport';
 
 const CONNECT_WAIT_MS = 30_000;
 
@@ -48,6 +59,7 @@ export function slackReply(event: MessageEvent, botUserId: string | undefined): 
 
 export class Slack implements Transport {
   private readonly web: WebClient;
+  private readonly uploads: WebClient;
   private readonly socket: SocketModeClient;
   private connected: Promise<unknown> | undefined;
   private botUserId: string | undefined;
@@ -55,7 +67,9 @@ export class Slack implements Transport {
   constructor(botToken: string, appToken: string, private readonly onReply: ReplyHandler) {
     // No retries: a retried chat.postMessage can post a question twice, and
     // only the copy whose id we recorded would accept a reply.
-    this.web = new WebClient(botToken, { logLevel: LogLevel.WARN, timeout: 120_000, retryConfig: { retries: 0 } });
+    const options = { logLevel: LogLevel.WARN, retryConfig: { retries: 0 } };
+    this.web = new WebClient(botToken, { ...options, timeout: SEND_TIMEOUT_MS });
+    this.uploads = new WebClient(botToken, { ...options, timeout: UPLOAD_TIMEOUT_MS });
     this.socket = new SocketModeClient({ appToken, logLevel: SocketLogLevel.WARN });
     this.socket.on('message', ({ ack, event }: { ack: () => Promise<void>; event: MessageEvent }) => {
       const reply = slackReply(event, this.botUserId);
@@ -114,7 +128,7 @@ export class Slack implements Transport {
   }
 
   async sendFile(chat: string, filePath: string, caption?: string): Promise<string | undefined> {
-    const res = await this.web.filesUploadV2({
+    const res = await this.uploads.filesUploadV2({
       channel_id: chat,
       file: filePath,
       filename: path.basename(filePath),
