@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Platform, parseCount, parseDestination } from './config';
 import { PetitionAborted, Petitions } from './petitions';
+import { currentSession } from './lineage';
 import type { Store } from './store';
 import { Reaction, Reply, Transport, log, preview, sleep } from './transport';
 
@@ -174,7 +175,9 @@ export class Relay {
     };
   }
 
-  private async forward(transport: Transport, reply: Reply, session: string): Promise<void> {
+  private async forward(transport: Transport, reply: Reply, recorded: string): Promise<void> {
+    const session = this.listeners.has(recorded) ? recorded : currentSession(recorded);
+    if (session !== recorded) log(`session ${recorded} goes on as ${session}`);
     const deadline = Date.now() + this.inboxWaitMs;
     while (!this.listeners.has(session) && Date.now() < deadline) await sleep(100);
     const listener = this.listeners.get(session);

@@ -144,6 +144,7 @@ Socket Mode 不需要公网 URL。
 
 - daemon 以 systemd user unit `im-relay` 运行（`systemctl --user status im-relay`），不会随拉起它的 session 一起被杀；没有 systemd 时退回为普通的后台进程。
 - session 通过 `run/daemon.sock` 连接 daemon；`run/` 只有所有者能访问。
+- 后台 agent 上下文用完后会换成新 session 继续；回复它之前发的消息会跟到新 session（从 Claude Code 的 `~/.claude/daemon/roster.json` 查）。
 - `run/relay.db` 记录每条消息是哪个 session 发的，保留 `REMEMBER_MESSAGES_DAYS` 天。
 - 日志：安装目录下的 `daemon.log`。
 - 修改 `.env` 会让 daemon 退出，下一个请求会用新设置把它拉起来。daemon 退出时，尚未回复的 petition 会丢失；daemon 不在运行期间发的回复也收不到。

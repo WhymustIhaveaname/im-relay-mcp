@@ -184,6 +184,9 @@ open Socket Mode connections, so per-session connections would lose replies.
   started it; without systemd it runs as a plain detached process.
 - Sessions reach the daemon through `run/daemon.sock`; `run/` is accessible to
   its owner only.
+- A background agent that runs out of context goes on as a new session;
+  replies to its earlier messages follow it there (looked up in Claude Code's
+  `~/.claude/daemon/roster.json`).
 - `run/relay.db` records which session sent each message, for
   `REMEMBER_MESSAGES_DAYS` days.
 - Log: `daemon.log` in the install directory.
