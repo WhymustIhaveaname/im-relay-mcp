@@ -166,11 +166,19 @@ In the project's `.mcp.json`:
 `--to` is `telegram:<chat_id>` or `slack:<channel_id>`. Without it the project
 uses `DEFAULT_TO` from `.env`.
 
-Each agent session may send a message at most every 60 s and at most 5 in any
-hour; every message from you delivered to it in that hour allows one more.
-Reports, petitions and files all count. `MIN_MESSAGE_INTERVAL_S` and
-`MAX_MESSAGES_PER_HOUR` in `.env` change the defaults, and a project overrides
-them with `"args": [..., "--min-interval", "30", "--max-per-hour", "10"]`.
+Each agent session is held to these limits. A value in `.env` replaces the
+default, and a project's flag in `.mcp.json` replaces both, e.g.
+`"args": ["--to", "slack:C0123456789", "--max-per-hour", "10"]`.
+
+| Limit | Default | `.env` | Project flag |
+|---|---|---|---|
+| Seconds between two messages | 60 | `MIN_MESSAGE_INTERVAL_S` | `--min-interval` |
+| Messages in any hour, plus one per message from you delivered in it | 5 | `MAX_MESSAGES_PER_HOUR` | `--max-per-hour` |
+| Characters in a message or question | 400 | `MAX_MESSAGE_CHARS` | `--max-message-chars` |
+| Characters in a caption | 100 | `MAX_CAPTION_CHARS` | `--max-caption-chars` |
+| File size, MB | 50 | `MAX_FILE_MB` | `--max-file-mb` |
+
+Reports, petitions and files all count as messages.
 
 ## How it runs
 

@@ -14,6 +14,28 @@ export interface Destination {
   chat: string;
 }
 
+// Per-session limits: each one's .env variable, the flag a project's
+// .mcp.json can override it with, and its default.
+export const LIMITS = {
+  minIntervalS: { env: 'MIN_MESSAGE_INTERVAL_S', flag: '--min-interval', fallback: 60 },
+  maxPerHour: { env: 'MAX_MESSAGES_PER_HOUR', flag: '--max-per-hour', fallback: 5 },
+  maxMessageChars: { env: 'MAX_MESSAGE_CHARS', flag: '--max-message-chars', fallback: 400 },
+  maxCaptionChars: { env: 'MAX_CAPTION_CHARS', flag: '--max-caption-chars', fallback: 100 },
+  maxFileMb: { env: 'MAX_FILE_MB', flag: '--max-file-mb', fallback: 50 },
+} as const;
+
+export type Limits = Record<keyof typeof LIMITS, number>;
+
+// Reads every limit with `read(its definition)`, falling back to `base`.
+export function readLimits(read: (limit: (typeof LIMITS)[keyof Limits]) => string | undefined, base?: Limits): Limits {
+  return Object.fromEntries(
+    Object.entries(LIMITS).map(([name, limit]) => [
+      name,
+      parseCount(base ? limit.flag : limit.env, read(limit), base ? base[name as keyof Limits] : limit.fallback),
+    ]),
+  ) as Limits;
+}
+
 export interface Config {
   telegramToken?: string;
   slackBotToken?: string;
@@ -22,8 +44,8 @@ export interface Config {
   maxPendingPerSession: number;
   petitionTimeoutMs: number;
   rememberMessagesDays: number;
-  minMessageIntervalS: number;
-  maxMessagesPerHour: number;
+  // Defaults for every session; a project's flags override them.
+  limits: Limits;
 }
 
 export function parseConfig(env: Record<string, string | undefined>): Config {
@@ -37,9 +59,7 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     petitionTimeoutMs: parseTimeout(get('PETITION_TIMEOUT_MS')),
     // How long replies to a sent message still reach the session that sent it.
     rememberMessagesDays: parseCount('REMEMBER_MESSAGES_DAYS', get('REMEMBER_MESSAGES_DAYS'), 7),
-    // Defaults for every session; a project's --min-interval / --max-per-hour override them.
-    minMessageIntervalS: parseCount('MIN_MESSAGE_INTERVAL_S', get('MIN_MESSAGE_INTERVAL_S'), 60),
-    maxMessagesPerHour: parseCount('MAX_MESSAGES_PER_HOUR', get('MAX_MESSAGES_PER_HOUR'), 5),
+    limits: readLimits(limit => get(limit.env)),
   };
   if (Boolean(config.slackBotToken) !== Boolean(config.slackAppToken)) {
     throw new Error('Slack needs both SLACK_BOT_TOKEN and SLACK_APP_TOKEN');

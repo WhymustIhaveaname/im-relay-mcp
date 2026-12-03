@@ -136,7 +136,17 @@ Socket Mode 不需要公网 URL。
 
 `--to` 的格式是 `telegram:<chat_id>` 或 `slack:<channel_id>`。不写 `--to` 时使用 `.env` 里的 `DEFAULT_TO`。
 
-每个 agent session 两条消息之间至少隔 60 秒，任意一小时内最多发 5 条；这一小时里用户每送达给它一条消息，配额就多一条。汇报、提问、文件都算。`.env` 里的 `MIN_MESSAGE_INTERVAL_S` 和 `MAX_MESSAGES_PER_HOUR` 改默认值，项目可以用 `"args": [..., "--min-interval", "30", "--max-per-hour", "10"]` 覆盖。
+每个 agent session 受下面这些限制。`.env` 里的值覆盖默认值，项目 `.mcp.json` 里的参数再覆盖两者，例如 `"args": ["--to", "slack:C0123456789", "--max-per-hour", "10"]`。
+
+| 限制 | 默认 | `.env` | 项目参数 |
+|---|---|---|---|
+| 两条消息之间的秒数 | 60 | `MIN_MESSAGE_INTERVAL_S` | `--min-interval` |
+| 任意一小时内的条数，这一小时里用户每送达一条消息就多一条 | 5 | `MAX_MESSAGES_PER_HOUR` | `--max-per-hour` |
+| 消息、问题的字数 | 400 | `MAX_MESSAGE_CHARS` | `--max-message-chars` |
+| caption 的字数 | 100 | `MAX_CAPTION_CHARS` | `--max-caption-chars` |
+| 文件大小（MB） | 50 | `MAX_FILE_MB` | `--max-file-mb` |
+
+汇报、提问、文件都算消息。
 
 ## 运行方式
 

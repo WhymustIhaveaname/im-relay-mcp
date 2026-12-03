@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Platform, parseCount, parseDestination } from './config';
+import { Limits, Platform, parseDestination, readLimits } from './config';
 import { PetitionAborted, Petitions } from './petitions';
 import { currentSession } from './lineage';
 import type { Store } from './store';
@@ -12,11 +12,6 @@ const VERSION: string = require('../package.json').version;
 const ACK_ATTEMPTS = 3;
 const ACK_RETRY_DELAY_MS = 60_000;
 
-// The same limits on every platform, well inside each platform's own: a
-// longer message goes unread anyway.
-const MAX_MESSAGE_CHARS = 400;
-const MAX_CAPTION_CHARS = 100;
-const MAX_FILE_BYTES = 50_000_000;
 // How long a reply waits for its session to be listening before it counts
 // the session as gone. A live session is back within milliseconds.
 const INBOX_WAIT_MS = 5_000;
@@ -32,9 +27,8 @@ export interface Session {
   to: string;
   // Working directory of the agent; relative file paths resolve against it.
   cwd: string;
-  // The project's --min-interval and --max-per-hour; empty to use .env's.
-  minInterval?: string;
-  maxPerHour?: string;
+  // The limits the project's .mcp.json sets, by flag, e.g. {"--max-per-hour": "10"}.
+  flags?: Record<string, string>;
 }
 
 export interface Outcome {
@@ -43,7 +37,8 @@ export interface Outcome {
   afterFlush?: () => Promise<void>;
 }
 
-const TOOLS = [
+// The same limits on every platform, well inside each platform's own.
+const tools = (limits: Limits) => [
   {
     name: 'report_to_majesty',
     description: 'Report a message to Your Majesty (you will not receive a reply from Your Majesty)',
@@ -52,7 +47,7 @@ const TOOLS = [
       properties: {
         message: {
           type: 'string',
-          description: `The message to report to Your Majesty (max ${MAX_MESSAGE_CHARS} characters)`,
+          description: `The message to report to Your Majesty (max ${limits.maxMessageChars} characters)`,
         },
       },
       required: ['message'],
@@ -67,7 +62,7 @@ const TOOLS = [
       properties: {
         question: {
           type: 'string',
-          description: `The question to petition Your Majesty with (max ${MAX_MESSAGE_CHARS} characters)`,
+          description: `The question to petition Your Majesty with (max ${limits.maxMessageChars} characters)`,
         },
       },
       required: ['question'],
@@ -75,14 +70,14 @@ const TOOLS = [
   },
   {
     name: 'send_file',
-    description: `Send a file to Your Majesty (max ${MAX_FILE_BYTES / 1e6} MB)`,
+    description: `Send a file to Your Majesty (max ${limits.maxFileMb} MB)`,
     inputSchema: {
       type: 'object',
       properties: {
         filePath: { type: 'string', description: 'The path to the file to send' },
         caption: {
           type: 'string',
-          description: `Optional caption shown under the file (max ${MAX_CAPTION_CHARS} characters)`,
+          description: `Optional caption shown under the file (max ${limits.maxCaptionChars} characters)`,
         },
       },
       required: ['filePath'],
@@ -126,8 +121,7 @@ export class Relay {
   private readonly store: Store;
   private readonly inboxWaitMs: number;
   private readonly confirmWaitMs: number;
-  private readonly minMessageIntervalS: number;
-  private readonly maxMessagesPerHour: number;
+  private readonly limits: Limits;
 
   constructor(
     private readonly transports: Partial<Record<Platform, Transport>>,
@@ -135,8 +129,7 @@ export class Relay {
       maxPendingPerSession: number;
       petitionTimeoutMs: number;
       store: Store;
-      minMessageIntervalS: number;
-      maxMessagesPerHour: number;
+      limits: Limits;
       inboxWaitMs?: number;
       confirmWaitMs?: number;
     },
@@ -145,8 +138,7 @@ export class Relay {
     this.store = options.store;
     this.inboxWaitMs = options.inboxWaitMs ?? INBOX_WAIT_MS;
     this.confirmWaitMs = options.confirmWaitMs ?? CONFIRM_WAIT_MS;
-    this.minMessageIntervalS = options.minMessageIntervalS;
-    this.maxMessagesPerHour = options.maxMessagesPerHour;
+    this.limits = options.limits;
   }
 
   // A reply answers the petition it replies to if one is waiting; otherwise
@@ -245,7 +237,8 @@ export class Relay {
       case 'ping':
         return respond({});
       case 'tools/list':
-        return respond({ tools: TOOLS });
+        // A bad project setting shows up when a tool is used; list the defaults meanwhile.
+        return respond({ tools: tools(this.limitsOrDefaults(session)) });
       case 'tools/call': {
         const cancelKey = `${session.id}:${request.id}`;
         const canceller = new AbortController();
@@ -276,18 +269,19 @@ export class Relay {
   private async callTool(params: any, session: Session, signal: AbortSignal): Promise<ToolResult> {
     const args = params?.arguments ?? {};
     const dest = parseDestination(session.to);
+    const limits = this.limitsOf(session);
     const transport = this.transports[dest.platform];
     if (!transport) throw new Error(`${dest.platform} is not configured in the im-relay .env`);
     switch (params?.name) {
       case 'report_to_majesty': {
-        const message = requireText(args, 'message', MAX_MESSAGE_CHARS);
+        const message = requireText(args, 'message', limits.maxMessageChars);
         log(`${session.to}: report ${preview(message)}`);
         const inReplyTo = this.countMessage(session);
         this.store.record(dest.platform, dest.chat, await transport.send(dest.chat, message, inReplyTo), session.id);
         return { text: REPORT_SENT };
       }
       case 'petition_majesty': {
-        const question = requireText(args, 'question', MAX_MESSAGE_CHARS);
+        const question = requireText(args, 'question', limits.maxMessageChars);
         log(`${session.to}: petition ${preview(question)}`);
         const reply = await this.petitions.petition(
           session.id,
@@ -308,10 +302,10 @@ export class Relay {
       case 'send_file': {
         const filePath = path.resolve(session.cwd, requireText(args, 'filePath'));
         const caption =
-          args.caption === undefined ? undefined : requireText(args, 'caption', MAX_CAPTION_CHARS);
+          args.caption === undefined ? undefined : requireText(args, 'caption', limits.maxCaptionChars);
         const { size } = fs.statSync(filePath);
-        if (size > MAX_FILE_BYTES) {
-          throw new Error(`file is ${(size / 1e6).toFixed(1)} MB, over the limit of ${MAX_FILE_BYTES / 1e6} MB`);
+        if (size > limits.maxFileMb * 1e6) {
+          throw new Error(`file is ${(size / 1e6).toFixed(1)} MB, over the limit of ${limits.maxFileMb} MB`);
         }
         log(`${session.to}: file ${filePath}`);
         this.countMessage(session);
@@ -324,6 +318,19 @@ export class Relay {
     }
   }
 
+  // The session's limits: its project's flags over .env's values over the defaults.
+  private limitsOf(session: Session): Limits {
+    return readLimits(limit => session.flags?.[limit.flag], this.limits);
+  }
+
+  private limitsOrDefaults(session: Session): Limits {
+    try {
+      return this.limitsOf(session);
+    } catch {
+      return this.limits;
+    }
+  }
+
   // Accounts for one more message from the session. Each message must come
   // at least the minimum gap after the last one, and no more than the hourly
   // limit may go out in any hour; every message from Your Majesty delivered to
@@ -331,8 +338,7 @@ export class Relay {
   // message follows, if it is the session's first message within the window
   // after one; only a report uses it.
   private countMessage(session: Session): Reply | undefined {
-    const minGapS = parseCount('--min-interval', session.minInterval, this.minMessageIntervalS);
-    const perHour = parseCount('--max-per-hour', session.maxPerHour, this.maxMessagesPerHour);
+    const { minIntervalS: minGapS, maxPerHour: perHour } = this.limitsOf(session);
     const now = Date.now();
     const lastHour = (times: number[] | undefined) => (times ?? []).filter(at => now - at < 3_600_000);
     const sent = lastHour(this.sentAt.get(session.id));

@@ -23,8 +23,7 @@ const limits = () => ({
   store: new Store(':memory:', 7),
   inboxWaitMs: 50,
   confirmWaitMs: 50,
-  minMessageIntervalS: 0,
-  maxMessagesPerHour: 1000,
+  limits: { minIntervalS: 0, maxPerHour: 1000, maxMessageChars: 400, maxCaptionChars: 100, maxFileMb: 50 },
 });
 const session = (id, to = 'slack:D1', cwd = '/') => ({ id, to, cwd });
 const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
@@ -149,11 +148,11 @@ test('tool descriptions state the limits', async () => {
 });
 
 test('messages must be a minimum gap apart; the project setting overrides .env', async () => {
-  const relay = new Relay({ slack: new FakeTransport() }, { ...limits(), minMessageIntervalS: 60 });
+  const relay = new Relay({ slack: new FakeTransport() }, { ...limits(), limits: { ...limits().limits, minIntervalS: 60 } });
   const report = (id, s) => relay.handle(call(id, 'report_to_majesty', { message: 'x' }), s, alive());
   await report(1, session('a'));
   assert.match(text(await report(2, session('a'))), /^too soon: the last message was 0 s ago, the minimum gap is 60 s$/);
-  const project = { ...session('b'), minInterval: '0' };
+  const project = { ...session('b'), flags: { '--min-interval': '0' } };
   await report(3, project);
   assert.notEqual((await report(4, project)).response.result.isError, true);
 });
@@ -161,7 +160,7 @@ test('messages must be a minimum gap apart; the project setting overrides .env',
 test('an hourly limit applies to all kinds of messages, raised by each delivered message from Your Majesty', async () => {
   const slack = new FakeTransport();
   const relay = new Relay({ slack }, limits());
-  const s = { ...session('a'), maxPerHour: '2' };
+  const s = { ...session('a'), flags: { '--max-per-hour': '2' } };
   await relay.handle(call(1, 'report_to_majesty', { message: 'm1' }), s, alive());
   const petition = relay.handle(call(2, 'petition_majesty', { question: 'q?' }), s, alive());
   await new Promise(setImmediate);
@@ -175,13 +174,13 @@ test('an hourly limit applies to all kinds of messages, raised by each delivered
   assert.notEqual((await relay.handle(call(4, 'report_to_majesty', { message: 'm3' }), s, alive())).response.result.isError, true);
   assert.match(text(await relay.handle(call(5, 'report_to_majesty', { message: 'm4' }), s, alive())),
     /^too many messages: 3 in the last hour, limit 3 \(2, plus 1 for messages from Your Majesty\)$/);
-  const other = await relay.handle(call(1, 'report_to_majesty', { message: 'b' }), { ...session('b'), maxPerHour: '2' }, alive());
+  const other = await relay.handle(call(1, 'report_to_majesty', { message: 'b' }), { ...session('b'), flags: { '--max-per-hour': '2' } }, alive());
   assert.notEqual(other.response.result.isError, true, 'other sessions are unaffected');
 });
 
 test('a bad project rate setting is reported on use', async () => {
   const relay = new Relay({ slack: new FakeTransport() }, limits());
-  const outcome = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), { ...session('a'), maxPerHour: 'lots' }, alive());
+  const outcome = await relay.handle(call(1, 'report_to_majesty', { message: 'x' }), { ...session('a'), flags: { '--max-per-hour': 'lots' } }, alive());
   assert.equal(text(outcome), '--max-per-hour must be a nonnegative integer, not "lots"');
 });
 
@@ -310,4 +309,19 @@ test('a report more than an hour after the reply, or after a petition answer, st
   await petition;
   await relay.handle(call(4, 'report_to_majesty', { message: 'doing A' }), session('a'), alive());
   assert.deepEqual(slack.sent.filter(m => m.text !== 'A or B?').map(m => m.inReplyTo), [undefined, undefined, undefined]);
+});
+
+test("a project's flags override the size limits, in the checks and in the tool descriptions", async () => {
+  const relay = new Relay({ slack: new FakeTransport() }, limits());
+  const s = { ...session('a'), flags: { '--max-message-chars': '10', '--max-caption-chars': '3', '--max-file-mb': '0' } };
+  assert.match(text(await relay.handle(call(1, 'report_to_majesty', { message: 'x'.repeat(11) }), s, alive())), /over the limit of 10$/);
+  assert.match(text(await relay.handle(call(2, 'send_file', { filePath: __filename, caption: 'abcd' }), s, alive())), /over the limit of 3$/);
+  assert.match(text(await relay.handle(call(3, 'send_file', { filePath: __filename }), s, alive())), /over the limit of 0 MB$/);
+  const listed = await relay.handle({ jsonrpc: '2.0', id: 4, method: 'tools/list' }, s, alive());
+  const described = JSON.stringify(listed.response.result.tools);
+  assert.match(described, /max 10 characters/);
+  assert.match(described, /max 3 characters/);
+  assert.match(described, /max 0 MB/);
+  const bad = await relay.handle({ jsonrpc: '2.0', id: 5, method: 'tools/list' }, { ...session('a'), flags: { '--max-file-mb': 'big' } }, alive());
+  assert.match(JSON.stringify(bad.response.result.tools), /max 50 MB/, 'a bad flag still lists the tools');
 });

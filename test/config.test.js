@@ -17,9 +17,10 @@ test('limits default to unlimited petitions and a 24h timeout', () => {
   assert.equal(parseConfig({ PETITION_TIMEOUT_MS: 'off' }).petitionTimeoutMs, 0);
   assert.equal(parseConfig({ MAX_PENDING_PETITIONS_PER_SESSION: '1' }).maxPendingPerSession, 1);
   assert.equal(config.rememberMessagesDays, 7);
-  assert.equal(config.minMessageIntervalS, 60);
-  assert.equal(config.maxMessagesPerHour, 5);
-  assert.equal(parseConfig({ MAX_MESSAGES_PER_HOUR: '20' }).maxMessagesPerHour, 20);
+  assert.deepEqual(config.limits, { minIntervalS: 60, maxPerHour: 5, maxMessageChars: 400, maxCaptionChars: 100, maxFileMb: 50 });
+  assert.equal(parseConfig({ MAX_MESSAGES_PER_HOUR: '20' }).limits.maxPerHour, 20);
+  assert.equal(parseConfig({ MAX_FILE_MB: '200' }).limits.maxFileMb, 200);
+  assert.throws(() => parseConfig({ MAX_MESSAGE_CHARS: '4k' }), /MAX_MESSAGE_CHARS must be a nonnegative integer/);
   assert.equal(parseConfig({ REMEMBER_MESSAGES_DAYS: '30' }).rememberMessagesDays, 30);
   assert.throws(() => parseConfig({ MAX_PENDING_PETITIONS_PER_SESSION: '-1' }));
 });

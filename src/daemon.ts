@@ -27,6 +27,14 @@ const transports: { telegram?: Transport; slack?: Transport } = {};
 fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 });
 const relay = new Relay(transports, { ...config, store: new Store(DB_FILE, config.rememberMessagesDays) });
 
+function parseFlags(raw: string): Record<string, string> {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let body = '';
@@ -58,8 +66,7 @@ async function serve(req: http.IncomingMessage, res: http.ServerResponse): Promi
     id: header('x-relay-session'),
     to: header('x-relay-to'),
     cwd: header('x-relay-cwd'),
-    minInterval: header('x-relay-min-interval'),
-    maxPerHour: header('x-relay-max-per-hour'),
+    flags: parseFlags(header('x-relay-flags')),
   };
 
   // A client that hangs up mid-petition will never read the answer; abort so
