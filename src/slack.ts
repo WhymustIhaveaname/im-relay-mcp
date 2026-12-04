@@ -195,7 +195,11 @@ export class Slack implements Transport {
   }
 
   async react(chat: string, messageId: string, reaction: Reaction): Promise<void> {
-    const name = { received: 'ok_hand', gone: 'ghost', failed: 'exploding_head' }[reaction];
+    const name = { seen: 'eyes', received: 'ok_hand', gone: 'ghost', failed: 'exploding_head' }[reaction];
+    // Slack adds reactions side by side, so take the 'seen' one off first.
+    if (reaction !== 'seen') {
+      await this.web.reactions.remove({ channel: chat, timestamp: messageId, name: 'eyes' }).catch(() => {});
+    }
     await this.web.reactions.add({ channel: chat, timestamp: messageId, name });
   }
 }

@@ -55,7 +55,7 @@ too many messages: 7 in the last hour, limit 7 (5, plus 2 for messages from Your
 
 汇报就是一条普通消息。
 
-问题以 `#needs_reply` 开头。只有回复这条消息才算作答：Telegram 上用 **Reply**，Slack 上在这条消息的 **thread** 里回复。chat 里的任何人都可以作答，这样圣人不在时别人也能代为处理。agent 拿到用户的回复后，这条回复上会出现 👌。
+问题以 `#needs_reply` 开头。只有回复这条消息才算作答：Telegram 上用 **Reply**，Slack 上在这条消息的 **thread** 里回复。chat 里的任何人都可以作答，这样圣人不在时别人也能代为处理。每条回复一到 relay 就先出现 👀，之后换成下面说的结果；问题的答复在 agent 拿到后换成 👌。
 
 回复 bot 的其他消息（汇报、文件、已经答过的问题），回复会送给当初发出那条消息的 agent session，session 空闲时也会被唤醒。session 收到后回复上出现 👌；那个 session 已经不在了则出现 👻；因其他原因没能送达则出现 🤯。agent 在之后一小时内发的下一条消息如果是汇报，就发进同一个 thread（Telegram 上则是对这条回复的 Reply）。超过 `REMEMBER_MESSAGES_DAYS` 天（默认 7）的消息不再记得，不是回复的消息一律忽略。
 

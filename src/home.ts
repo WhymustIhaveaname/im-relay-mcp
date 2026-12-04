@@ -16,7 +16,8 @@ const ROWS: [string, (counts: Counts) => string][] = [
 ];
 
 // What the reactions on replies mean.
-export const LEGEND = "👌 delivered   👻 the agent's session was gone   🤯 not delivered: something went wrong";
+export const LEGEND =
+  "👀 received, on its way   👌 delivered   👻 the agent's session was gone   🤯 not delivered: something went wrong";
 
 export function usageTable(day: Counts, week: Counts): string {
   return [['', 'Past 24 h', 'Past 7 days'], ...ROWS.map(([label, show]) => [label, show(day), show(week)])]

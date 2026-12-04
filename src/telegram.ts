@@ -193,7 +193,8 @@ export class Telegram implements Transport {
     await this.call('setMessageReaction', {
       chat_id: chat,
       message_id: Number(messageId),
-      reaction: [{ type: 'emoji', emoji: { received: '👌', gone: '👻', failed: '🤯' }[reaction] }],
+      // Setting a reaction replaces the bot's previous one on the message.
+      reaction: [{ type: 'emoji', emoji: { seen: '👀', received: '👌', gone: '👻', failed: '🤯' }[reaction] }],
     });
   }
 }

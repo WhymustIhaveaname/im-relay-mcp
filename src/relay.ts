@@ -128,6 +128,8 @@ export class Relay {
   private readonly dmRoutes: Map<string, string>;
   // The session that last registered each role.
   private readonly roles = new Map<string, string>();
+  // The 'seen' reaction being put on each reply, by chat and message id.
+  private readonly seenReactions = new Map<string, Promise<void>>();
 
   constructor(
     private readonly transports: Partial<Record<Platform, Transport>>,
@@ -156,11 +158,12 @@ export class Relay {
     return reply => {
       const transport = this.transports[platform]!;
       try {
-        if (reply.direct) {
-          // Only direct messages in chats DM_ROUTES names are taken, and only
-          // by a session that registered the role.
-          const role = this.dmRoutes.get(`${platform}:${reply.chat}`);
-          if (!role) return;
+        // Only direct messages in chats DM_ROUTES names are taken, and only
+        // by a session that registered the role.
+        const role = reply.direct ? this.dmRoutes.get(`${platform}:${reply.chat}`) : undefined;
+        if (reply.direct && !role) return;
+        void this.react(transport, reply, 'seen');
+        if (role) {
           log(`${platform}: direct message ${preview(reply.text)} goes to role ${role}`);
           const session = this.roles.get(role);
           if (session) void this.forward(platform, reply, session);
@@ -400,7 +403,19 @@ export class Relay {
     return this.store.eventsSince(at);
   }
 
+  // The 'seen' reaction goes on at once; the final one waits for it, so the
+  // final one is never overwritten.
   private async react(transport: Transport, reply: Reply, reaction: Reaction): Promise<void> {
+    const key = `${reply.chat}:${reply.messageId}`;
+    if (reaction === 'seen') {
+      const seen = transport
+        .react(reply.chat, reply.messageId, 'seen')
+        .catch(err => log(`reacting to a reply failed: ${(err as Error).message}`));
+      this.seenReactions.set(key, seen);
+      return seen;
+    }
+    await this.seenReactions.get(key);
+    this.seenReactions.delete(key);
     for (let attempt = 1; attempt <= ACK_ATTEMPTS; attempt++) {
       try {
         await transport.react(reply.chat, reply.messageId, reaction);

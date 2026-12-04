@@ -72,7 +72,8 @@ A report is an ordinary message.
 A question starts with `#needs_reply`. Only a reply to that message answers
 it: Telegram's **Reply**, or a reply in the message's **thread** on Slack.
 Anyone in the chat may answer, so others can handle questions while the user
-is away. Once the agent has the user's reply, that reply gets a 👌.
+is away. Every reply gets a 👀 as soon as the relay has it, replaced by the
+outcome below; an answer to a question gets a 👌 once the agent has it.
 
 A reply to any other message from the bot (a report, a file, or a question
 already answered) goes to the agent session that sent that message, even if

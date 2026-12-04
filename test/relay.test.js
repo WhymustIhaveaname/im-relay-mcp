@@ -10,11 +10,16 @@ class FakeTransport {
   constructor() {
     this.sent = [];
     this.reactions = [];
+    this.seen = [];
   }
   async send(chat, text, inReplyTo) { this.sent.push({ chat, text, ...(inReplyTo && { inReplyTo: inReplyTo.messageId }) }); return `m${this.sent.length}`; }
   async ask(chat, text) { this.sent.push({ chat, text }); return `q${this.sent.length}`; }
   async sendFile(chat, filePath, caption) { this.sent.push({ chat, filePath, caption }); return `f${this.sent.length}`; }
-  async react(chat, messageId, reaction) { this.reactions.push({ chat, messageId, reaction }); }
+  // 'seen' reactions are kept apart, so the tests of final reactions stay simple.
+  async react(chat, messageId, reaction) {
+    if (reaction === 'seen') this.seen.push(messageId);
+    else this.reactions.push({ chat, messageId, reaction });
+  }
 }
 
 const limits = () => ({
@@ -376,4 +381,21 @@ test('each use of a feature is counted for the usage numbers', async () => {
   await new Promise(setImmediate);
   assert.deepEqual(relay.usageSince(0), { report: 1, file: 1, reply_received: 1, dm_gone: 1, reply_failed: 1 });
   assert.deepEqual(relay.usageSince(Date.now() + 1000), {});
+});
+
+test('every reply taken gets 👀 at once, and its final reaction only after that', async () => {
+  const slack = new FakeTransport();
+  const order = [];
+  let finishSeen;
+  slack.react = async (chat, messageId, reaction) => {
+    if (reaction === 'seen') await new Promise(r => (finishSeen = r));
+    order.push(reaction);
+  };
+  const relay = new Relay({ slack }, limits());
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'x9', messageId: 'r1', text: '?' });
+  await new Promise(setImmediate);
+  assert.deepEqual(order, [], 'the final reaction waits for 👀');
+  finishSeen();
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(order, ['seen', 'failed']);
 });
