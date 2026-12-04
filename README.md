@@ -225,8 +225,8 @@ open Socket Mode connections, so per-session connections would lose replies.
 - Files and pictures that come with a reply or a direct message are saved in
   `run/files/`, and the agent gets `(Attachment: <path>)` lines after the text;
   they are kept as long as messages are remembered.
-- The bot's Home tab in Slack shows how often each feature was used in the past
-  24 hours and 7 days.
+- How often each feature was used in the past 24 hours and 7 days: the bot's
+  Home tab in Slack, and `/home` to the bot in Telegram.
 - `run/relay.db` records which session sent each message, for
   `REMEMBER_MESSAGES_DAYS` days.
 - Log: `daemon.log` in the install directory.

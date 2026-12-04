@@ -10,7 +10,7 @@ import { PetitionAborted } from './petitions';
 import { Outcome, Relay, Session } from './relay';
 import { Store } from './store';
 import { pruneAttachments } from './attachments';
-import { usageView } from './home';
+import { usageTable, usageView } from './home';
 import { Slack } from './slack';
 import { Telegram } from './telegram';
 import { Transport, log } from './transport';
@@ -116,17 +116,17 @@ function shutdown(why: string): void {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const usage = () => usageTable(relay.usageSince(Date.now() - DAY_MS), relay.usageSince(Date.now() - 7 * DAY_MS));
+
 function startBots(): void {
   if (config.telegramToken) {
-    telegram = new Telegram(config.telegramToken, relay.replyHandler('telegram'));
+    telegram = new Telegram(config.telegramToken, relay.replyHandler('telegram'), usage);
     transports.telegram = telegram;
     telegram.start();
   }
   if (config.slackBotToken && config.slackAppToken) {
-    const day = 24 * 60 * 60 * 1000;
-    slack = new Slack(config.slackBotToken, config.slackAppToken, relay.replyHandler('slack'), () =>
-      usageView(relay.usageSince(Date.now() - day), relay.usageSince(Date.now() - 7 * day)),
-    );
+    slack = new Slack(config.slackBotToken, config.slackAppToken, relay.replyHandler('slack'), () => usageView(usage()));
     transports.slack = slack;
     slack.start();
   }

@@ -68,7 +68,11 @@ export function telegramReply(message: Message | undefined, botId: string): Repl
 export class Telegram implements Transport {
   private stopped = false;
 
-  constructor(private readonly token: string, private readonly onReply: ReplyHandler) {}
+  constructor(
+    private readonly token: string,
+    private readonly onReply: ReplyHandler,
+    private readonly usage: () => string,
+  ) {}
 
   // Every request carries its own timeout, so a dead connection can stall
   // the poll loop for at most one request.
@@ -91,6 +95,10 @@ export class Telegram implements Transport {
       me => log(`telegram: polling as @${me.username}`),
       err => log('telegram: getMe failed:', (err as Error).message),
     );
+    // List /home in Telegram's command menu.
+    this.call('setMyCommands', { commands: [{ command: 'home', description: 'Usage in the past 24 h and 7 days' }] }).catch(
+      err => log('telegram: setMyCommands failed:', (err as Error).message),
+    );
   }
 
   stop(): void {
@@ -110,6 +118,10 @@ export class Telegram implements Transport {
         lastError = '';
         for (const update of updates) {
           offset = update.update_id + 1;
+          if (/^\/home(@\w+)?$/.test(update.message?.text?.trim() ?? '')) {
+            void this.showUsage(update.message!);
+            continue;
+          }
           // A bot token starts with the bot's user id.
           const reply = telegramReply(update.message, this.token.split(':')[0]);
           if (reply) void withAttachments(reply, ref => this.fetchFile(ref)).then(this.onReply);
@@ -126,6 +138,16 @@ export class Telegram implements Transport {
         await sleep(RETRY_DELAY_MS);
       }
     }
+  }
+
+  // Answers /home with the usage numbers, as the Home tab does on Slack.
+  private async showUsage(message: Message): Promise<void> {
+    await this.call('sendMessage', {
+      chat_id: message.chat.id,
+      text: `<b>IM Relay usage</b>\n<pre>${this.usage()}</pre>`,
+      parse_mode: 'HTML',
+      reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true },
+    }).catch(err => log('telegram: answering /home failed:', (err as Error).message));
   }
 
   private async fetchFile(fileId: string): Promise<ArrayBuffer> {

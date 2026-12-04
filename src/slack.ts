@@ -81,7 +81,7 @@ export class Slack implements Transport {
     private readonly botToken: string,
     appToken: string,
     private readonly onReply: ReplyHandler,
-    homeView: () => { type: 'home'; blocks: object[] },
+    homeView: () => object,
   ) {
     // No retries: a retried chat.postMessage can post a question twice, and
     // only the copy whose id we recorded would accept a reply.
