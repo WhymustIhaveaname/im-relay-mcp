@@ -9,6 +9,7 @@ import { DB_FILE, ENV_FILE, RUN_DIR, SOCKET_FILE, loadConfig, lockName } from '.
 import { PetitionAborted } from './petitions';
 import { Outcome, Relay, Session } from './relay';
 import { Store } from './store';
+import { pruneAttachments } from './attachments';
 import { Slack } from './slack';
 import { Telegram } from './telegram';
 import { Transport, log } from './transport';
@@ -25,6 +26,8 @@ let telegram: Telegram | undefined;
 let slack: Slack | undefined;
 const transports: { telegram?: Transport; slack?: Transport } = {};
 fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 });
+pruneAttachments(config.rememberMessagesDays);
+setInterval(() => pruneAttachments(config.rememberMessagesDays), 6 * 60 * 60 * 1000).unref();
 const relay = new Relay(transports, { ...config, store: new Store(DB_FILE, config.rememberMessagesDays) });
 
 function parseFlags(raw: string): Record<string, string> {

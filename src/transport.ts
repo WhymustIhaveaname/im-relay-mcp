@@ -25,14 +25,14 @@ export interface Reply {
   text: string;
   // Sent straight to the bot in a private chat rather than as a reply.
   direct?: boolean;
+  // Files that came with it, `ref` as the platform knows them; saved, and
+  // named in the text, before the relay gets the reply.
+  attachments?: { name: string; ref: string }[];
 }
 
 export type ReplyHandler = (reply: Reply) => void;
 
 export const QUESTION_TAG = '#needs_reply';
-
-// Appended to a reply that came with attachments, which are not forwarded.
-export const ATTACHMENT_NOTE = '(This reply came with an attachment, which was not forwarded.)';
 
 // How long to wait for the platform to answer. A timeout does not mean the
 // message was not delivered, so give a slow platform time to say for sure.

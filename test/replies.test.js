@@ -25,11 +25,14 @@ test('Slack: anyone but a bot replying in the thread of our bot counts', () => {
   assert.ok(slackReply({ ...event, subtype: 'thread_broadcast' }, 'UBOT'), 'reply also sent to channel');
 });
 
-test('replies with attachments still answer, with a note', () => {
-  const photo = { message_id: 9, chat: { id: 42 }, caption: 'see', photo: [{}], reply_to_message: { message_id: 7, from: { id: 5 } } };
-  assert.match(telegramReply(photo, '5').text, /^see\n\(This reply came with an attachment/);
-  const file = { type: 'message', subtype: 'file_share', channel: 'D1', user: 'U1', text: '', files: [{}], ts: '2.0', thread_ts: '1.0', parent_user_id: 'UBOT' };
-  assert.match(slackReply(file, 'UBOT').text, /^\(This reply came with an attachment/);
+test('files that come with a message are listed for saving', () => {
+  const photo = { message_id: 9, chat: { id: 42 }, caption: 'see', photo: [{ file_id: 's' }, { file_id: 'L' }], reply_to_message: { message_id: 7, from: { id: 5 } } };
+  assert.deepEqual(telegramReply(photo, '5'), { chat: '42', questionId: '7', messageId: '9', text: 'see', attachments: [{ name: 'photo.jpg', ref: 'L' }] });
+  const doc = { message_id: 9, chat: { id: 1, type: 'private' }, document: { file_id: 'd', file_name: 'a.pdf' } };
+  assert.deepEqual(telegramReply(doc, '5').attachments, [{ name: 'a.pdf', ref: 'd' }], 'a file alone, no text');
+  const file = { type: 'message', subtype: 'file_share', channel: 'D1', user: 'U1', text: '', ts: '2.0', thread_ts: '1.0', parent_user_id: 'UBOT',
+    files: [{ name: 'shot.jpg', url_private_download: 'https://files.slack.com/x/shot.jpg' }] };
+  assert.deepEqual(slackReply(file, 'UBOT').attachments, [{ name: 'shot.jpg', ref: 'https://files.slack.com/x/shot.jpg' }]);
 });
 
 test('a message straight to the bot in a private chat is direct', () => {

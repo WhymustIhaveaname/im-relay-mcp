@@ -137,6 +137,8 @@ export function parseDestination(raw: string): Destination {
 export const RUN_DIR = path.join(PACKAGE_ROOT, 'run');
 export const SOCKET_FILE = path.join(RUN_DIR, 'daemon.sock');
 export const DB_FILE = path.join(RUN_DIR, 'relay.db');
+// Files that came with messages, saved for agents to read.
+export const FILES_DIR = path.join(RUN_DIR, 'files');
 
 // One daemon per install. Whoever binds this abstract socket is the daemon;
 // the kernel releases it when the process dies, so it can never go stale. It

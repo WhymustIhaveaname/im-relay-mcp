@@ -1,8 +1,8 @@
 import * as path from 'path';
+import { withAttachments } from './attachments';
 import { SocketModeClient, LogLevel as SocketLogLevel } from '@slack/socket-mode';
 import { LogLevel, WebClient } from '@slack/web-api';
 import {
-  ATTACHMENT_NOTE,
   QUESTION_TAG,
   Reaction,
   Reply,
@@ -27,7 +27,7 @@ interface MessageEvent {
   thread_ts?: string;
   parent_user_id?: string;
   channel_type?: string;
-  files?: unknown[];
+  files?: { name?: string; url_private_download?: string; url_private?: string }[];
 }
 
 // Slack requires these three characters escaped in message text.
@@ -57,10 +57,17 @@ export function slackReply(event: MessageEvent, botUserId: string | undefined): 
   const toBot = inThread && event.parent_user_id === botUserId;
   const direct = !toBot && event.channel_type === 'im';
   if (!toBot && !direct) return null;
-  let text = unescape(event.text ?? '');
-  if (event.files?.length) text = `${text}\n${ATTACHMENT_NOTE}`.trim();
-  if (!text) return null;
-  return { chat: event.channel, questionId: event.thread_ts ?? event.ts, messageId: event.ts, text, ...(direct && { direct }) };
+  const text = unescape(event.text ?? '');
+  const attachments = (event.files ?? []).map(f => ({ name: f.name ?? 'file', ref: f.url_private_download ?? f.url_private ?? '' }));
+  if (!text && !attachments.length) return null;
+  return {
+    chat: event.channel,
+    questionId: event.thread_ts ?? event.ts,
+    messageId: event.ts,
+    text,
+    ...(direct && { direct }),
+    ...(attachments.length && { attachments }),
+  };
 }
 
 export class Slack implements Transport {
@@ -70,7 +77,7 @@ export class Slack implements Transport {
   private connected: Promise<unknown> | undefined;
   private botUserId: string | undefined;
 
-  constructor(botToken: string, appToken: string, private readonly onReply: ReplyHandler) {
+  constructor(private readonly botToken: string, appToken: string, private readonly onReply: ReplyHandler) {
     // No retries: a retried chat.postMessage can post a question twice, and
     // only the copy whose id we recorded would accept a reply.
     const options = { logLevel: LogLevel.WARN, retryConfig: { retries: 0 } };
@@ -79,7 +86,7 @@ export class Slack implements Transport {
     this.socket = new SocketModeClient({ appToken, logLevel: SocketLogLevel.WARN });
     this.socket.on('message', ({ ack, event }: { ack: () => Promise<void>; event: MessageEvent }) => {
       const reply = slackReply(event, this.botUserId);
-      if (reply) this.onReply(reply);
+      if (reply) void withAttachments(reply, ref => this.fetchFile(ref)).then(this.onReply);
       // An unacknowledged event is redelivered, and a second copy of a reply
       // matches no petition, so a failed ack is harmless.
       ack().catch(err => log('slack: ack failed:', (err as Error).message));
@@ -116,6 +123,18 @@ export class Slack implements Transport {
 
   async stop(): Promise<void> {
     await this.socket.disconnect();
+  }
+
+  // Needs the files:read scope.
+  private async fetchFile(url: string): Promise<ArrayBuffer> {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${this.botToken}` },
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    // Without access, Slack answers with its sign-in page instead of the file.
+    if (res.headers.get('content-type')?.startsWith('text/html')) throw new Error('got a web page, not the file');
+    return res.arrayBuffer();
   }
 
   async send(chat: string, text: string, inReplyTo?: Reply): Promise<string> {

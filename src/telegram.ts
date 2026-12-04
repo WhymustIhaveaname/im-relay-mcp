@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { withAttachments } from './attachments';
 import {
-  ATTACHMENT_NOTE,
   QUESTION_TAG,
   Reaction,
   Reply,
@@ -26,6 +26,11 @@ interface Message {
   chat: { id: number; type?: string };
   text?: string;
   caption?: string;
+  photo?: { file_id: string }[];
+  document?: { file_id: string; file_name?: string };
+  video?: { file_id: string; file_name?: string };
+  audio?: { file_id: string; file_name?: string };
+  voice?: { file_id: string };
   reply_to_message?: { message_id: number; from?: { id: number } };
 }
 
@@ -41,16 +46,22 @@ export function telegramReply(message: Message | undefined, botId: string): Repl
   const toBot = String(message.reply_to_message?.from?.id) === botId;
   const direct = !toBot && message.chat.type === 'private';
   if (!toBot && !direct) return null;
-  let text = message.text ?? message.caption ?? '';
-  const attached = ['photo', 'document', 'video', 'voice', 'audio'].some(kind => kind in message);
-  if (attached) text = `${text}\n${ATTACHMENT_NOTE}`.trim();
-  if (!text) return null;
+  const text = message.text ?? message.caption ?? '';
+  const attachments = [
+    message.photo && { name: 'photo.jpg', ref: message.photo[message.photo.length - 1].file_id },
+    message.document && { name: message.document.file_name ?? 'document', ref: message.document.file_id },
+    message.video && { name: message.video.file_name ?? 'video.mp4', ref: message.video.file_id },
+    message.audio && { name: message.audio.file_name ?? 'audio', ref: message.audio.file_id },
+    message.voice && { name: 'voice.ogg', ref: message.voice.file_id },
+  ].filter(file => file !== undefined);
+  if (!text && !attachments.length) return null;
   return {
     chat: String(message.chat.id),
     questionId: String(toBot ? message.reply_to_message!.message_id : message.message_id),
     messageId: String(message.message_id),
     text,
     ...(direct && { direct }),
+    ...(attachments.length && { attachments }),
   };
 }
 
@@ -101,7 +112,7 @@ export class Telegram implements Transport {
           offset = update.update_id + 1;
           // A bot token starts with the bot's user id.
           const reply = telegramReply(update.message, this.token.split(':')[0]);
-          if (reply) this.onReply(reply);
+          if (reply) void withAttachments(reply, ref => this.fetchFile(ref)).then(this.onReply);
         }
       } catch (err) {
         const message = (err as Error).message;
@@ -115,6 +126,15 @@ export class Telegram implements Transport {
         await sleep(RETRY_DELAY_MS);
       }
     }
+  }
+
+  private async fetchFile(fileId: string): Promise<ArrayBuffer> {
+    const { file_path } = await this.call<{ file_path: string }>('getFile', { file_id: fileId });
+    const res = await fetch(`https://api.telegram.org/file/bot${this.token}/${file_path}`, {
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.arrayBuffer();
   }
 
   async send(chat: string, text: string, inReplyTo?: Reply): Promise<string> {
