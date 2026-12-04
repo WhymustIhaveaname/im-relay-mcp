@@ -77,7 +77,12 @@ export class Slack implements Transport {
   private connected: Promise<unknown> | undefined;
   private botUserId: string | undefined;
 
-  constructor(private readonly botToken: string, appToken: string, private readonly onReply: ReplyHandler) {
+  constructor(
+    private readonly botToken: string,
+    appToken: string,
+    private readonly onReply: ReplyHandler,
+    homeView: () => { type: 'home'; blocks: object[] },
+  ) {
     // No retries: a retried chat.postMessage can post a question twice, and
     // only the copy whose id we recorded would accept a reply.
     const options = { logLevel: LogLevel.WARN, retryConfig: { retries: 0 } };
@@ -90,6 +95,15 @@ export class Slack implements Transport {
       // An unacknowledged event is redelivered, and a second copy of a reply
       // matches no petition, so a failed ack is harmless.
       ack().catch(err => log('slack: ack failed:', (err as Error).message));
+    });
+    // Slack shows nothing in the Home tab until the app publishes a view
+    // there for the user who opened it.
+    this.socket.on('app_home_opened', ({ ack, event }: { ack: () => Promise<void>; event: { user: string; tab: string } }) => {
+      ack().catch(err => log('slack: ack failed:', (err as Error).message));
+      if (event.tab !== 'home') return;
+      this.web.views
+        .publish({ user_id: event.user, view: homeView() as never })
+        .catch(err => log('slack: publishing the Home tab failed:', (err as Error).message));
     });
   }
 

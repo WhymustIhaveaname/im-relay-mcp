@@ -164,7 +164,7 @@ export class Relay {
           log(`${platform}: direct message ${preview(reply.text)} goes to role ${role}`);
           const session = this.roles.get(role);
           if (session) void this.forward(platform, reply, session);
-          else void this.react(transport, reply, 'gone');
+          else void this.settle(transport, reply, 'gone');
           return;
         }
         if (this.petitions.deliver(platform, reply)) {
@@ -174,14 +174,14 @@ export class Relay {
         const session = this.store.sessionOf(platform, reply.chat, reply.questionId);
         if (!session) {
           log(`${platform}: reply ${preview(reply.text)} is to a message with no known session; not delivered`);
-          void this.react(transport, reply, 'failed');
+          void this.settle(transport, reply, 'failed');
           return;
         }
         log(`${platform}: reply ${preview(reply.text)} goes to session ${session}`);
         void this.forward(platform, reply, session);
       } catch (err) {
         log(`${platform}: handling reply ${preview(reply.text)} failed:`, err);
-        void this.react(transport, reply, 'failed');
+        void this.settle(transport, reply, 'failed');
       }
     };
   }
@@ -195,7 +195,7 @@ export class Relay {
     const listener = this.listeners.get(session);
     if (!listener) {
       log(`session ${session} is not running; the reply was not delivered`);
-      await this.react(transport, reply, 'gone');
+      await this.settle(transport, reply, 'gone');
       return;
     }
     this.listeners.delete(session);
@@ -220,7 +220,7 @@ export class Relay {
     } else {
       log(`delivering reply ${preview(item.reply.text)} failed: ${error}`);
     }
-    void this.react(item.transport, item.reply, ok ? 'received' : 'failed');
+    void this.settle(item.transport, item.reply, ok ? 'received' : 'failed');
   }
 
   // Answers a session's long-lived request for the next reply meant for it.
@@ -303,6 +303,7 @@ export class Relay {
         log(`${session.to}: report ${preview(message)}`);
         const inReplyTo = this.countMessage(session);
         this.store.record(dest.platform, dest.chat, await transport.send(dest.chat, message, inReplyTo), session.id);
+        this.store.countEvent('report');
         return { text: REPORT_SENT };
       }
       case 'petition_majesty': {
@@ -316,12 +317,14 @@ export class Relay {
             this.countMessage(session);
             const id = await transport.ask(dest.chat, question);
             this.store.record(dest.platform, dest.chat, id, session.id);
+            this.store.countEvent('petition');
             return id;
           },
           signal,
         );
         // The 👌 promises the agent has the reply, so it must not appear before
         // the response is flushed.
+        this.store.countEvent('petition_answered');
         return { text: reply.text, afterFlush: () => this.react(transport, reply, 'received') };
       }
       case 'send_file': {
@@ -336,6 +339,7 @@ export class Relay {
         this.countMessage(session);
         const id = await transport.sendFile(dest.chat, filePath, caption);
         if (id) this.store.record(dest.platform, dest.chat, id, session.id);
+        this.store.countEvent('file');
         return { text: 'File sent successfully' };
       }
       default:
@@ -382,6 +386,18 @@ export class Relay {
     const followed = this.lastHeard.get(session.id);
     this.lastHeard.delete(session.id);
     return followed && now - followed.at < ANSWER_WINDOW_MS ? followed.reply : undefined;
+  }
+
+  // Ends the handling of a reply that went to a session's inbox, or was
+  // meant to: counts the outcome and shows it as a reaction.
+  private settle(transport: Transport, reply: Reply, outcome: Reaction): Promise<void> {
+    this.store.countEvent(`${reply.direct ? 'dm' : 'reply'}_${outcome}`);
+    return this.react(transport, reply, outcome);
+  }
+
+  // How many times each feature was used since `at`.
+  usageSince(at: number): Record<string, number> {
+    return this.store.eventsSince(at);
   }
 
   private async react(transport: Transport, reply: Reply, reaction: Reaction): Promise<void> {

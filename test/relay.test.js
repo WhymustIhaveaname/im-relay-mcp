@@ -364,3 +364,16 @@ test('a session keeps answering in its direct-message chat after the daemon rest
   await after.handle(call(1, 'report_to_majesty', { message: 'hello' }), butler, alive());
   assert.equal(slack.sent.at(-1).chat, 'D9');
 });
+
+test('each use of a feature is counted for the usage numbers', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, { ...limits(), dmRoutes: new Map([['slack:D9', 'butler']]) });
+  await relay.handle(call(1, 'report_to_majesty', { message: 'done' }), session('a'), alive());
+  await relay.handle(call(2, 'send_file', { filePath: __filename }), session('a'), alive());
+  await deliver(relay, 'm1', 'r1', 'ok');
+  relay.replyHandler('slack')({ chat: 'D9', questionId: 'u1', messageId: 'u1', text: 'hi', direct: true });
+  relay.replyHandler('slack')({ chat: 'D1', questionId: 'x9', messageId: 'r2', text: '?' });
+  await new Promise(setImmediate);
+  assert.deepEqual(relay.usageSince(0), { report: 1, file: 1, reply_received: 1, dm_gone: 1, reply_failed: 1 });
+  assert.deepEqual(relay.usageSince(Date.now() + 1000), {});
+});

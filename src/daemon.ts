@@ -10,6 +10,7 @@ import { PetitionAborted } from './petitions';
 import { Outcome, Relay, Session } from './relay';
 import { Store } from './store';
 import { pruneAttachments } from './attachments';
+import { usageView } from './home';
 import { Slack } from './slack';
 import { Telegram } from './telegram';
 import { Transport, log } from './transport';
@@ -122,7 +123,10 @@ function startBots(): void {
     telegram.start();
   }
   if (config.slackBotToken && config.slackAppToken) {
-    slack = new Slack(config.slackBotToken, config.slackAppToken, relay.replyHandler('slack'));
+    const day = 24 * 60 * 60 * 1000;
+    slack = new Slack(config.slackBotToken, config.slackAppToken, relay.replyHandler('slack'), () =>
+      usageView(relay.usageSince(Date.now() - day), relay.usageSince(Date.now() - 7 * day)),
+    );
     transports.slack = slack;
     slack.start();
   }

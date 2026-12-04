@@ -132,6 +132,7 @@ display_information:
   name: IM Relay
 features:
   app_home:
+    home_tab_enabled: true
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
@@ -158,6 +159,7 @@ settings:
       - message.im
       - message.channels
       - message.groups
+      - app_home_opened
   socket_mode_enabled: true
 ```
 
@@ -223,6 +225,8 @@ open Socket Mode connections, so per-session connections would lose replies.
 - Files and pictures that come with a reply or a direct message are saved in
   `run/files/`, and the agent gets `(Attachment: <path>)` lines after the text;
   they are kept as long as messages are remembered.
+- The bot's Home tab in Slack shows how often each feature was used in the past
+  24 hours and 7 days.
 - `run/relay.db` records which session sent each message, for
   `REMEMBER_MESSAGES_DAYS` days.
 - Log: `daemon.log` in the install directory.
