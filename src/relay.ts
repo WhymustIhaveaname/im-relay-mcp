@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Destination, Limits, Platform, parseDestination, readLimits } from './config';
+import { Limits, Platform, parseDestination, readLimits } from './config';
 import { PetitionAborted, Petitions } from './petitions';
 import { currentSession } from './lineage';
 import type { Store } from './store';
@@ -128,9 +128,6 @@ export class Relay {
   private readonly dmRoutes: Map<string, string>;
   // The session that last registered each role.
   private readonly roles = new Map<string, string>();
-  // For a session that was sent a direct message: the chat it came from,
-  // where everything the session says goes from then on.
-  private readonly dmChats = new Map<string, Destination>();
 
   constructor(
     private readonly transports: Partial<Record<Platform, Transport>>,
@@ -219,7 +216,7 @@ export class Relay {
     if (ok) {
       this.heardAt.set(item.session, [...(this.heardAt.get(item.session) ?? []), Date.now()]);
       this.lastHeard.set(item.session, { reply: item.reply, at: Date.now() });
-      if (item.reply.direct) this.dmChats.set(item.session, { platform: item.platform, chat: item.reply.chat });
+      if (item.reply.direct) this.store.setDmChat(item.session, { platform: item.platform, chat: item.reply.chat });
     } else {
       log(`delivering reply ${preview(item.reply.text)} failed: ${error}`);
     }
@@ -296,7 +293,7 @@ export class Relay {
   private async callTool(params: any, session: Session, signal: AbortSignal): Promise<ToolResult> {
     const args = params?.arguments ?? {};
     // A session that was sent a direct message answers in that chat.
-    const dest = this.dmChats.get(session.id) ?? parseDestination(session.to);
+    const dest = this.store.dmChatOf(session.id) ?? parseDestination(session.to);
     const limits = this.limitsOf(session);
     const transport = this.transports[dest.platform];
     if (!transport) throw new Error(`${dest.platform} is not configured in the im-relay .env`);

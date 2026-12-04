@@ -350,3 +350,17 @@ test('direct messages in other chats are ignored; with no session in the role th
   await new Promise(r => setTimeout(r, 50));
   assert.deepEqual(slack.reactions, [{ chat: 'D9', messageId: 'u2', reaction: 'gone' }]);
 });
+
+test('a session keeps answering in its direct-message chat after the daemon restarts', async () => {
+  const slack = new FakeTransport();
+  const store = new Store(':memory:', 7);
+  const options = { ...limits(), store, dmRoutes: new Map([['slack:D9', 'butler']]) };
+  const butler = { ...session('b', 'slack:C1'), role: 'butler' };
+  const before = new Relay({ slack }, options);
+  const listening = before.nextReply(butler, alive());
+  before.replyHandler('slack')({ chat: 'D9', questionId: 'u1', messageId: 'u1', text: 'hi', direct: true });
+  before.confirm((await listening).response.id, true);
+  const after = new Relay({ slack }, options);
+  await after.handle(call(1, 'report_to_majesty', { message: 'hello' }), butler, alive());
+  assert.equal(slack.sent.at(-1).chat, 'D9');
+});
