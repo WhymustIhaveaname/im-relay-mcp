@@ -15,6 +15,9 @@ const ROWS: [string, (counts: Counts) => string][] = [
   ['Direct messages', c => outcomes(c, 'dm')],
 ];
 
+// What the reactions on replies mean.
+export const LEGEND = "👌 delivered   👻 the agent's session was gone   🤯 not delivered: something went wrong";
+
 export function usageTable(day: Counts, week: Counts): string {
   return [['', 'Past 24 h', 'Past 7 days'], ...ROWS.map(([label, show]) => [label, show(day), show(week)])]
     .map(([label, d, w]) => `${label.padEnd(19)}${d.padEnd(16)}${w}`)
@@ -27,6 +30,7 @@ export function usageView(table: string) {
     blocks: [
       { type: 'header', text: { type: 'plain_text', text: 'IM Relay usage' } },
       { type: 'section', text: { type: 'mrkdwn', text: `\`\`\`\n${table}\n\`\`\`` } },
+      { type: 'context', elements: [{ type: 'plain_text', text: LEGEND }] },
     ],
   };
 }

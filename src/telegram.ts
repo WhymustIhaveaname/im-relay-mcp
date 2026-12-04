@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { withAttachments } from './attachments';
+import { LEGEND } from './home';
 import {
   QUESTION_TAG,
   Reaction,
@@ -144,7 +145,7 @@ export class Telegram implements Transport {
   private async showUsage(message: Message): Promise<void> {
     await this.call('sendMessage', {
       chat_id: message.chat.id,
-      text: `<b>IM Relay usage</b>\n<pre>${this.usage()}</pre>`,
+      text: `<b>IM Relay usage</b>\n<pre>${this.usage()}</pre>\n${LEGEND}`,
       parse_mode: 'HTML',
       reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true },
     }).catch(err => log('telegram: answering /home failed:', (err as Error).message));
