@@ -17,6 +17,7 @@ const ACK_RETRY_DELAY_MS = 60_000;
 const INBOX_WAIT_MS = 5_000;
 // How long the session's client has to confirm it put a reply in the inbox.
 const CONFIRM_WAIT_MS = 10_000;
+const DIRECT_HINT = '(To answer, use report_to_majesty.)';
 // A report this soon after a reply was delivered to its session answers it.
 const ANSWER_WINDOW_MS = 60 * 60_000;
 
@@ -204,7 +205,9 @@ export class Relay {
     const id = crypto.randomUUID();
     const timer = setTimeout(() => this.confirm(id, false, 'no confirmation from the session'), this.confirmWaitMs);
     this.unconfirmed.set(id, { platform, transport, reply, session, timer });
-    listener({ id, text: reply.text });
+    // A direct message comes from Your Majesty, not from another session as
+    // Claude Code tells the agent, so say how to answer it.
+    listener({ id, text: reply.direct ? `${reply.text}\n\n${DIRECT_HINT}` : reply.text });
   }
 
   // The client reports whether it put a handed-out reply into its session's inbox.

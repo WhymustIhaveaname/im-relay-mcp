@@ -102,6 +102,8 @@ are ignored. The session that last started with the role gets them, wherever it
 runs, so it can be restarted freely. It answers in that chat from then on, the
 first answer in the thread of your message (on Telegram, as a Reply to it).
 Reactions as above: 👌 delivered, 👻 no session in the role, 🤯 not delivered.
+The agent gets the message with `(To answer, use report_to_majesty.)` added
+after it.
 
 ## Setup
 

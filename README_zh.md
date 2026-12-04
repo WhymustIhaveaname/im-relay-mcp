@@ -71,7 +71,7 @@ IM_RELAY_ROLE=butler claude ...
 DM_ROUTES=slack:D0123456789=butler telegram:123456789=butler
 ```
 
-只接收列出的私聊里的消息，别人私信 bot 一律忽略。消息交给最后以该角色启动的 session，不管它在哪个目录、叫什么名字，所以可以随便重启。此后它的回复都回到这个私聊，第一条接在用户那条消息的 thread 里（Telegram 上是对它的 Reply）。表情照旧：👌 送达，👻 没有该角色的 session，🤯 没能送达。
+只接收列出的私聊里的消息，别人私信 bot 一律忽略。消息交给最后以该角色启动的 session，不管它在哪个目录、叫什么名字，所以可以随便重启。此后它的回复都回到这个私聊，第一条接在用户那条消息的 thread 里（Telegram 上是对它的 Reply）。表情照旧：👌 送达，👻 没有该角色的 session，🤯 没能送达。agent 收到的消息末尾会加上一句 `(To answer, use report_to_majesty.)`。
 
 ## 安装
 

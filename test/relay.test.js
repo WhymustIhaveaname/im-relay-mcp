@@ -333,7 +333,7 @@ test('a direct message in a routed chat goes to the role; the session then answe
   const listening = relay.nextReply(butler, alive());
   relay.replyHandler('slack')({ chat: 'D9', questionId: 'u1', messageId: 'u1', text: 'what time is it?', direct: true });
   const { id, text: heard } = (await listening).response;
-  assert.equal(heard, 'what time is it?');
+  assert.equal(heard, 'what time is it?\n\n(To answer, use report_to_majesty.)');
   relay.confirm(id, true);
   await relay.handle(call(1, 'report_to_majesty', { message: 'noon' }), butler, alive());
   await relay.handle(call(2, 'report_to_majesty', { message: 'and more' }), butler, alive());
