@@ -59,6 +59,20 @@ too many messages: 7 in the last hour, limit 7 (5, plus 2 for messages from Your
 
 回复 bot 的其他消息（汇报、文件、已经答过的问题），回复会送给当初发出那条消息的 agent session，session 空闲时也会被唤醒。session 收到后回复上出现 👌；那个 session 已经不在了则出现 👻；因其他原因没能送达则出现 🤯。agent 在之后一小时内发的下一条消息如果是汇报，就发进同一个 thread（Telegram 上则是对这条回复的 Reply）。超过 `REMEMBER_MESSAGES_DAYS` 天（默认 7）的消息不再记得，不是回复的消息一律忽略。
 
+## 个人助手
+
+私信给 bot 的消息可以交给指定的 agent session。用角色启动这个 session，再在 `.env` 里把自己和 bot 的私聊路由给这个角色：
+
+```sh
+IM_RELAY_ROLE=butler claude ...
+```
+
+```
+DM_ROUTES=slack:D0123456789=butler telegram:123456789=butler
+```
+
+只接收列出的私聊里的消息，别人私信 bot 一律忽略。消息交给最后以该角色启动的 session，不管它在哪个目录、叫什么名字，所以可以随便重启。此后它的回复都回到这个私聊，第一条接在用户那条消息的 thread 里（Telegram 上是对它的 Reply）。表情照旧：👌 送达，👻 没有该角色的 session，🤯 没能送达。
+
 ## 安装
 
 ```sh

@@ -23,7 +23,7 @@ interface ApiResponse<T> {
 
 interface Message {
   message_id: number;
-  chat: { id: number };
+  chat: { id: number; type?: string };
   text?: string;
   caption?: string;
   reply_to_message?: { message_id: number; from?: { id: number } };
@@ -34,18 +34,23 @@ interface Update {
   message?: Message;
 }
 
-// A reply is a message sent with Telegram's Reply on a message our bot posted.
+// A message counts if it is sent with Telegram's Reply on a message our bot
+// posted, or, in a private chat with the bot, sent straight to it.
 export function telegramReply(message: Message | undefined, botId: string): Reply | null {
-  if (!message?.reply_to_message || String(message.reply_to_message.from?.id) !== botId) return null;
+  if (!message) return null;
+  const toBot = String(message.reply_to_message?.from?.id) === botId;
+  const direct = !toBot && message.chat.type === 'private';
+  if (!toBot && !direct) return null;
   let text = message.text ?? message.caption ?? '';
   const attached = ['photo', 'document', 'video', 'voice', 'audio'].some(kind => kind in message);
   if (attached) text = `${text}\n${ATTACHMENT_NOTE}`.trim();
   if (!text) return null;
   return {
     chat: String(message.chat.id),
-    questionId: String(message.reply_to_message.message_id),
+    questionId: String(toBot ? message.reply_to_message!.message_id : message.message_id),
     messageId: String(message.message_id),
     text,
+    ...(direct && { direct }),
   };
 }
 

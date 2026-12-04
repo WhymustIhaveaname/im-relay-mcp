@@ -46,6 +46,9 @@ export interface Config {
   rememberMessagesDays: number;
   // Defaults for every session; a project's flags override them.
   limits: Limits;
+  // Direct-message chats ("platform:chat") and the role whose session takes
+  // what is said in them.
+  dmRoutes: Map<string, string>;
 }
 
 export function parseConfig(env: Record<string, string | undefined>): Config {
@@ -60,6 +63,7 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     // How long replies to a sent message still reach the session that sent it.
     rememberMessagesDays: parseCount('REMEMBER_MESSAGES_DAYS', get('REMEMBER_MESSAGES_DAYS'), 7),
     limits: readLimits(limit => get(limit.env)),
+    dmRoutes: parseRoutes(get('DM_ROUTES')),
   };
   if (Boolean(config.slackBotToken) !== Boolean(config.slackAppToken)) {
     throw new Error('Slack needs both SLACK_BOT_TOKEN and SLACK_APP_TOKEN');
@@ -91,6 +95,20 @@ function parseTimeout(raw: string | undefined): number {
     throw new Error(`PETITION_TIMEOUT_MS must be an integer from 0 to ${MAX_TIMEOUT_MS} (ms), or "off"`);
   }
   return Number(raw);
+}
+
+// DM_ROUTES="slack:D0123=assistant telegram:42=assistant"
+function parseRoutes(raw: string | undefined): Map<string, string> {
+  const routes = new Map<string, string>();
+  for (const entry of (raw ?? '').split(/\s+/).filter(Boolean)) {
+    const at = entry.lastIndexOf('=');
+    if (at <= 0 || at === entry.length - 1) {
+      throw new Error(`DM_ROUTES entry "${entry}" should be <platform>:<chat>=<role>`);
+    }
+    const { platform, chat } = parseDestination(entry.slice(0, at));
+    routes.set(`${platform}:${chat}`, entry.slice(at + 1));
+  }
+  return routes;
 }
 
 export function parseCount(name: string, raw: string | undefined, fallback: number): number {

@@ -28,3 +28,10 @@ test('limits default to unlimited petitions and a 24h timeout', () => {
 test('Slack needs both tokens', () => {
   assert.throws(() => parseConfig({ SLACK_BOT_TOKEN: 'xoxb-1' }), /needs both/);
 });
+
+test('DM_ROUTES maps direct-message chats to roles', () => {
+  const routes = parseConfig({ DM_ROUTES: ' slack:D0123=butler  telegram:42=butler ' }).dmRoutes;
+  assert.deepEqual([...routes], [['slack:D0123', 'butler'], ['telegram:42', 'butler']]);
+  assert.equal(parseConfig({}).dmRoutes.size, 0, 'no routes, no direct messages taken');
+  assert.throws(() => parseConfig({ DM_ROUTES: 'slack:D0123' }), /should be <platform>:<chat>=<role>/);
+});

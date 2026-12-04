@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Limits, Platform, parseDestination, readLimits } from './config';
+import { Destination, Limits, Platform, parseDestination, readLimits } from './config';
 import { PetitionAborted, Petitions } from './petitions';
 import { currentSession } from './lineage';
 import type { Store } from './store';
@@ -29,6 +29,8 @@ export interface Session {
   cwd: string;
   // The limits the project's .mcp.json sets, by flag, e.g. {"--max-per-hour": "10"}.
   flags?: Record<string, string>;
+  // The role the session was started with (IM_RELAY_ROLE), for DM_ROUTES.
+  role?: string;
 }
 
 export interface Outcome {
@@ -116,12 +118,18 @@ export class Relay {
   // Replies handed to a client and not yet confirmed, by item id.
   private readonly unconfirmed = new Map<
     string,
-    { transport: Transport; reply: Reply; session: string; timer: NodeJS.Timeout }
+    { platform: Platform; transport: Transport; reply: Reply; session: string; timer: NodeJS.Timeout }
   >();
   private readonly store: Store;
   private readonly inboxWaitMs: number;
   private readonly confirmWaitMs: number;
   private readonly limits: Limits;
+  private readonly dmRoutes: Map<string, string>;
+  // The session that last registered each role.
+  private readonly roles = new Map<string, string>();
+  // For a session that was sent a direct message: the chat it came from,
+  // where everything the session says goes from then on.
+  private readonly dmChats = new Map<string, Destination>();
 
   constructor(
     private readonly transports: Partial<Record<Platform, Transport>>,
@@ -130,6 +138,7 @@ export class Relay {
       petitionTimeoutMs: number;
       store: Store;
       limits: Limits;
+      dmRoutes?: Map<string, string>;
       inboxWaitMs?: number;
       confirmWaitMs?: number;
     },
@@ -139,6 +148,7 @@ export class Relay {
     this.inboxWaitMs = options.inboxWaitMs ?? INBOX_WAIT_MS;
     this.confirmWaitMs = options.confirmWaitMs ?? CONFIRM_WAIT_MS;
     this.limits = options.limits;
+    this.dmRoutes = options.dmRoutes ?? new Map();
   }
 
   // A reply answers the petition it replies to if one is waiting; otherwise
@@ -148,6 +158,17 @@ export class Relay {
     return reply => {
       const transport = this.transports[platform]!;
       try {
+        if (reply.direct) {
+          // Only direct messages in chats DM_ROUTES names are taken, and only
+          // by a session that registered the role.
+          const role = this.dmRoutes.get(`${platform}:${reply.chat}`);
+          if (!role) return;
+          log(`${platform}: direct message ${preview(reply.text)} goes to role ${role}`);
+          const session = this.roles.get(role);
+          if (session) void this.forward(platform, reply, session);
+          else void this.react(transport, reply, 'gone');
+          return;
+        }
         if (this.petitions.deliver(platform, reply)) {
           log(`${platform}: reply ${preview(reply.text)} answers a petition`);
           return;
@@ -159,7 +180,7 @@ export class Relay {
           return;
         }
         log(`${platform}: reply ${preview(reply.text)} goes to session ${session}`);
-        void this.forward(transport, reply, session);
+        void this.forward(platform, reply, session);
       } catch (err) {
         log(`${platform}: handling reply ${preview(reply.text)} failed:`, err);
         void this.react(transport, reply, 'failed');
@@ -167,7 +188,8 @@ export class Relay {
     };
   }
 
-  private async forward(transport: Transport, reply: Reply, recorded: string): Promise<void> {
+  private async forward(platform: Platform, reply: Reply, recorded: string): Promise<void> {
+    const transport = this.transports[platform]!;
     const session = this.listeners.has(recorded) ? recorded : currentSession(recorded);
     if (session !== recorded) log(`session ${recorded} goes on as ${session}`);
     const deadline = Date.now() + this.inboxWaitMs;
@@ -181,7 +203,7 @@ export class Relay {
     this.listeners.delete(session);
     const id = crypto.randomUUID();
     const timer = setTimeout(() => this.confirm(id, false, 'no confirmation from the session'), this.confirmWaitMs);
-    this.unconfirmed.set(id, { transport, reply, session, timer });
+    this.unconfirmed.set(id, { platform, transport, reply, session, timer });
     listener({ id, text: reply.text });
   }
 
@@ -194,6 +216,7 @@ export class Relay {
     if (ok) {
       this.heardAt.set(item.session, [...(this.heardAt.get(item.session) ?? []), Date.now()]);
       this.lastHeard.set(item.session, { reply: item.reply, at: Date.now() });
+      if (item.reply.direct) this.dmChats.set(item.session, { platform: item.platform, chat: item.reply.chat });
     } else {
       log(`delivering reply ${preview(item.reply.text)} failed: ${error}`);
     }
@@ -203,6 +226,7 @@ export class Relay {
   // Answers a session's long-lived request for the next reply meant for it.
   // The session's own client hands the reply to the agent.
   async nextReply(session: Session, clientGone: AbortSignal): Promise<Outcome | null> {
+    if (session.role) this.roles.set(session.role, session.id);
     const item = await new Promise<InboxItem | null>(resolve => {
       this.listeners.set(session.id, resolve);
       clientGone.addEventListener('abort', () => {
@@ -268,7 +292,8 @@ export class Relay {
 
   private async callTool(params: any, session: Session, signal: AbortSignal): Promise<ToolResult> {
     const args = params?.arguments ?? {};
-    const dest = parseDestination(session.to);
+    // A session that was sent a direct message answers in that chat.
+    const dest = this.dmChats.get(session.id) ?? parseDestination(session.to);
     const limits = this.limitsOf(session);
     const transport = this.transports[dest.platform];
     if (!transport) throw new Error(`${dest.platform} is not configured in the im-relay .env`);

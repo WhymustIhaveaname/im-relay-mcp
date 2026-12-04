@@ -325,3 +325,28 @@ test("a project's flags override the size limits, in the checks and in the tool 
   const bad = await relay.handle({ jsonrpc: '2.0', id: 5, method: 'tools/list' }, { ...session('a'), flags: { '--max-file-mb': 'big' } }, alive());
   assert.match(JSON.stringify(bad.response.result.tools), /max 50 MB/, 'a bad flag still lists the tools');
 });
+
+test('a direct message in a routed chat goes to the role; the session then answers there', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, { ...limits(), dmRoutes: new Map([['slack:D9', 'butler']]) });
+  const butler = { ...session('b', 'slack:C1'), role: 'butler' };
+  const listening = relay.nextReply(butler, alive());
+  relay.replyHandler('slack')({ chat: 'D9', questionId: 'u1', messageId: 'u1', text: 'what time is it?', direct: true });
+  const { id, text: heard } = (await listening).response;
+  assert.equal(heard, 'what time is it?');
+  relay.confirm(id, true);
+  await relay.handle(call(1, 'report_to_majesty', { message: 'noon' }), butler, alive());
+  await relay.handle(call(2, 'report_to_majesty', { message: 'and more' }), butler, alive());
+  assert.deepEqual(slack.sent, [{ chat: 'D9', text: 'noon', inReplyTo: 'u1' }, { chat: 'D9', text: 'and more' }]);
+  await new Promise(setImmediate);
+  assert.deepEqual(slack.reactions.map(r => r.reaction), ['received']);
+});
+
+test('direct messages in other chats are ignored; with no session in the role they get a ghost', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, { ...limits(), dmRoutes: new Map([['slack:D9', 'butler']]) });
+  relay.replyHandler('slack')({ chat: 'D8', questionId: 'u1', messageId: 'u1', text: 'hi', direct: true });
+  relay.replyHandler('slack')({ chat: 'D9', questionId: 'u2', messageId: 'u2', text: 'hi', direct: true });
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(slack.reactions, [{ chat: 'D9', messageId: 'u2', reaction: 'gone' }]);
+});

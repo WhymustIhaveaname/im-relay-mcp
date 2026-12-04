@@ -18,11 +18,13 @@ export type Reaction = 'received' | 'gone' | 'failed';
 
 export interface Reply {
   chat: string;
-  // Id of the message this replies to.
+  // Id of the message this replies to; its own id for a direct message.
   questionId: string;
   // Id of the reply message itself, for react().
   messageId: string;
   text: string;
+  // Sent straight to the bot in a private chat rather than as a reply.
+  direct?: boolean;
 }
 
 export type ReplyHandler = (reply: Reply) => void;

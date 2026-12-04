@@ -31,6 +31,8 @@ const headers = {
     JSON.stringify(Object.fromEntries(Object.values(LIMITS).flatMap(({ flag: f }) => (flag(f) === undefined ? [] : [[f, flag(f)]])))),
   ),
   'X-Relay-Cwd': encodeURIComponent(process.cwd()),
+  // The role this session plays, if any, for DM_ROUTES.
+  'X-Relay-Role': encodeURIComponent(process.env.IM_RELAY_ROLE ?? ''),
 };
 
 interface DaemonResponse {

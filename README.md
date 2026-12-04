@@ -83,6 +83,26 @@ into that thread (on Telegram, as a Reply to yours). Messages older than
 `REMEMBER_MESSAGES_DAYS` (7 by default) are forgotten, and
 messages that are not replies are ignored.
 
+## A personal assistant
+
+Direct messages to the bot can go to an agent session of your choice. Start
+that session with a role, and route your own direct-message chats with the bot
+to that role in `.env`:
+
+```sh
+IM_RELAY_ROLE=butler claude ...
+```
+
+```
+DM_ROUTES=slack:D0123456789=butler telegram:123456789=butler
+```
+
+Only direct messages in the chats listed are taken, so others messaging the bot
+are ignored. The session that last started with the role gets them, wherever it
+runs, so it can be restarted freely. It answers in that chat from then on, the
+first answer in the thread of your message (on Telegram, as a Reply to it).
+Reactions as above: 👌 delivered, 👻 no session in the role, 🤯 not delivered.
+
 ## Setup
 
 ```sh

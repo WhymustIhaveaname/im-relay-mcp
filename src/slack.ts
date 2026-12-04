@@ -26,6 +26,7 @@ interface MessageEvent {
   ts: string;
   thread_ts?: string;
   parent_user_id?: string;
+  channel_type?: string;
   files?: unknown[];
 }
 
@@ -43,18 +44,23 @@ function unescape(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-// A reply is a message from anyone but a bot inside the thread of a message
-// our bot posted. Edits, deletions and other subtypes are not replies; a reply
-// also sent to the channel ("thread_broadcast") or carrying files still is.
+// A message from anyone but a bot counts if it is in the thread of a message
+// our bot posted, or, in a direct message with the bot, sent straight to it
+// (including in the thread of one's own earlier message there).
+// Edits, deletions and other subtypes do not count; a reply also sent to the
+// channel ("thread_broadcast") or carrying files still does.
 export function slackReply(event: MessageEvent, botUserId: string | undefined): Reply | null {
   if (event.type !== 'message') return null;
   if (event.subtype && event.subtype !== 'thread_broadcast' && event.subtype !== 'file_share') return null;
   if (event.bot_id) return null;
-  if (!event.thread_ts || event.thread_ts === event.ts || event.parent_user_id !== botUserId) return null;
+  const inThread = event.thread_ts !== undefined && event.thread_ts !== event.ts;
+  const toBot = inThread && event.parent_user_id === botUserId;
+  const direct = !toBot && event.channel_type === 'im';
+  if (!toBot && !direct) return null;
   let text = unescape(event.text ?? '');
   if (event.files?.length) text = `${text}\n${ATTACHMENT_NOTE}`.trim();
   if (!text) return null;
-  return { chat: event.channel, questionId: event.thread_ts, messageId: event.ts, text };
+  return { chat: event.channel, questionId: event.thread_ts ?? event.ts, messageId: event.ts, text, ...(direct && { direct }) };
 }
 
 export class Slack implements Transport {

@@ -67,6 +67,7 @@ async function serve(req: http.IncomingMessage, res: http.ServerResponse): Promi
     to: header('x-relay-to'),
     cwd: header('x-relay-cwd'),
     flags: parseFlags(header('x-relay-flags')),
+    role: header('x-relay-role'),
   };
 
   // A client that hangs up mid-petition will never read the answer; abort so

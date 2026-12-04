@@ -31,3 +31,15 @@ test('replies with attachments still answer, with a note', () => {
   const file = { type: 'message', subtype: 'file_share', channel: 'D1', user: 'U1', text: '', files: [{}], ts: '2.0', thread_ts: '1.0', parent_user_id: 'UBOT' };
   assert.match(slackReply(file, 'UBOT').text, /^\(This reply came with an attachment/);
 });
+
+test('a message straight to the bot in a private chat is direct', () => {
+  const dm = { message_id: 9, chat: { id: 5, type: 'private' }, text: 'hi' };
+  assert.deepEqual(telegramReply(dm, '7'), { chat: '5', questionId: '9', messageId: '9', text: 'hi', direct: true });
+  assert.equal(telegramReply({ ...dm, chat: { id: -5, type: 'supergroup' } }, '7'), null, 'not in a group');
+  assert.equal(telegramReply({ ...dm, reply_to_message: { message_id: 3, from: { id: 7 } } }, '7').direct, undefined, 'a Reply to the bot is a reply');
+  const im = { type: 'message', channel: 'D1', channel_type: 'im', user: 'U1', text: 'hi', ts: '2.0' };
+  assert.deepEqual(slackReply(im, 'UBOT'), { chat: 'D1', questionId: '2.0', messageId: '2.0', text: 'hi', direct: true });
+  assert.deepEqual(slackReply({ ...im, ts: '3.0', thread_ts: '2.0', parent_user_id: 'U1' }, 'UBOT'),
+    { chat: 'D1', questionId: '2.0', messageId: '3.0', text: 'hi', direct: true }, 'in the thread of my own message');
+  assert.equal(slackReply({ ...im, channel: 'C1', channel_type: 'channel' }, 'UBOT'), null, 'not in a channel');
+});
