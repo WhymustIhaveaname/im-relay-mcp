@@ -100,8 +100,8 @@ DM_ROUTES=slack:D0123456789=butler telegram:123456789=butler
 
 Only direct messages in the chats listed are taken, so others messaging the bot
 are ignored. The session that last started with the role gets them, wherever it
-runs, so it can be restarted freely. It answers in that chat from then on, the
-first answer in the thread of your message (on Telegram, as a Reply to it).
+runs, so it can be restarted freely. It answers in that chat from then on, in
+the conversation itself (on Telegram, the first answer is a Reply to yours).
 Reactions as above: 👌 delivered, 👻 no session in the role, 🤯 not delivered.
 The agent gets the message with `(To answer, use report_to_majesty.)` added
 after it.

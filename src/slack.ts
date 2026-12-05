@@ -156,7 +156,9 @@ export class Slack implements Transport {
       channel: chat,
       text: escape(text),
       mrkdwn: false,
-      thread_ts: inReplyTo?.questionId,
+      // A direct message is answered in the conversation itself: the answer
+      // often runs to several messages, and only the first would be threaded.
+      thread_ts: inReplyTo && !inReplyTo.direct ? inReplyTo.questionId : undefined,
     });
     return res.ts as string;
   }
