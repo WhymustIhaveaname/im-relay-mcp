@@ -196,7 +196,7 @@ test('a reply to any of our messages goes to the session that sent it', async ()
   const listening = relay.nextReply(session('a'), alive());
   relay.replyHandler('slack')({ chat: 'D1', questionId: 'm1', messageId: 'r1', text: 'now do B' });
   const { id, text: delivered } = (await listening).response;
-  assert.equal(delivered, 'now do B');
+  assert.equal(delivered, 'now do B\n\n(To answer, use report_to_majesty.)');
   assert.deepEqual(slack.reactions, [], 'not before the session confirms it');
   relay.confirm(id, true);
   await new Promise(setImmediate);
@@ -221,7 +221,7 @@ test('the first reply answers a waiting petition, later ones go to the session',
   assert.equal(text(await petition), 'A');
   const listening = relay.nextReply(session('a'), alive());
   relay.replyHandler('slack')({ chat: 'D1', questionId: 'q1', messageId: 'r2', text: 'actually B' });
-  assert.equal((await listening).response.text, 'actually B');
+  assert.equal((await listening).response.text, 'actually B\n\n(To answer, use report_to_majesty.)');
 });
 
 test('a reply to a message with no known session, e.g. older than a week, gets the failed reaction', async () => {
