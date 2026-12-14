@@ -11,20 +11,28 @@ import * as net from 'net';
 import * as path from 'path';
 import * as readline from 'readline';
 import { LIMITS, LOG_FILE, PACKAGE_ROOT, SOCKET_FILE, loadConfig } from './config';
+import { carriedSession } from './lineage';
 import { sleep } from './transport';
 
 const SPAWN_WAIT_MS = 10_000;
+// How often a wait for replies checks whether /resume moved the session on.
+const RESUME_CHECK_MS = 2_000;
 
 const config = loadConfig();
 const argv = process.argv.slice(2);
 // A flag given without a value reads as '' and must not fall back to .env.
 const flag = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] ?? '' : undefined);
 const to = flag('--to') ?? config.defaultTo ?? '';
+const inbox = process.env.CLAUDE_CODE_MESSAGING_SOCKET;
+
+// Claude Code's own session id, so replies can still find a resumed session.
+// CLAUDE_CODE_SESSION_ID names the session Claude Code started with, which
+// /resume may have left since.
+const startedAs = process.env.CLAUDE_CODE_SESSION_ID ?? crypto.randomUUID();
+const sessionId = () => (inbox && carriedSession(process.ppid, inbox)) || startedAs;
 
 const headers = {
   'Content-Type': 'application/json',
-  // Claude Code's own session id, so replies can still find a resumed session.
-  'X-Relay-Session': process.env.CLAUDE_CODE_SESSION_ID ?? crypto.randomUUID(),
   'X-Relay-To': encodeURIComponent(to),
   // The limits the project's .mcp.json sets; .env's apply to the rest.
   'X-Relay-Flags': encodeURIComponent(
@@ -40,9 +48,16 @@ interface DaemonResponse {
   body: string;
 }
 
-function post(urlPath: string, body: string): Promise<DaemonResponse> {
+function post(urlPath: string, body: string, signal?: AbortSignal): Promise<DaemonResponse> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ socketPath: SOCKET_FILE, path: urlPath, method: 'POST', headers }, res => {
+    const options = {
+      socketPath: SOCKET_FILE,
+      path: urlPath,
+      method: 'POST',
+      headers: { ...headers, 'X-Relay-Session': sessionId() },
+      signal,
+    };
+    const req = http.request(options, res => {
       let data = '';
       res.setEncoding('utf8');
       res.on('data', chunk => (data += chunk));
@@ -88,11 +103,11 @@ function spawnDaemon(): void {
 
 // A refused connection means the request never reached a daemon, so retrying
 // it after spawning one cannot deliver it twice.
-async function postToDaemon(urlPath: string, body: string): Promise<DaemonResponse> {
+async function postToDaemon(urlPath: string, body: string, signal?: AbortSignal): Promise<DaemonResponse> {
   const deadline = Date.now() + SPAWN_WAIT_MS;
   for (;;) {
     try {
-      return await post(urlPath, body);
+      return await post(urlPath, body, signal);
     } catch (err) {
       if (!isNotRunning(err) || Date.now() > deadline) {
         throw new Error(`cannot reach the im-relay daemon (${(err as Error).message}); see ${LOG_FILE}`);
@@ -132,7 +147,7 @@ async function forward(line: string): Promise<void> {
 async function relayReplies(inbox: string): Promise<void> {
   for (;;) {
     try {
-      const res = await postToDaemon('/inbox', '');
+      const res = await nextReply();
       if (res.status !== 200) continue;
       const { id, text } = JSON.parse(res.body);
       const error = await tellSession(inbox, text).then(() => undefined, (err: Error) => err.message);
@@ -140,6 +155,25 @@ async function relayReplies(inbox: string): Promise<void> {
     } catch (err) {
       console.error(`im-relay: ${(err as Error).message}`);
       await sleep(1_000);
+    }
+  }
+}
+
+// Waits for the next reply as the session Claude Code carries; if /resume
+// moves Claude Code to another session meanwhile, waits as that one instead.
+async function nextReply(): Promise<DaemonResponse> {
+  for (;;) {
+    const session = sessionId();
+    const resumed = new AbortController();
+    const check = setInterval(() => {
+      if (sessionId() !== session) resumed.abort();
+    }, RESUME_CHECK_MS);
+    try {
+      return await postToDaemon('/inbox', '', resumed.signal);
+    } catch (err) {
+      if (!resumed.signal.aborted) throw err;
+    } finally {
+      clearInterval(check);
     }
   }
 }
@@ -166,7 +200,6 @@ async function stop(): Promise<void> {
 if (argv[0] === 'stop') {
   void stop();
 } else {
-  const inbox = process.env.CLAUDE_CODE_MESSAGING_SOCKET;
   if (inbox) void relayReplies(inbox);
   const lines = readline.createInterface({ input: process.stdin });
   lines.on('line', line => {

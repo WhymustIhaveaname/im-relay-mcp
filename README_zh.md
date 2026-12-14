@@ -176,6 +176,7 @@ Socket Mode 不需要公网 URL。
 - daemon 以 systemd user unit `im-relay` 运行（`systemctl --user status im-relay`），不会随拉起它的 session 一起被杀；没有 systemd 时退回为普通的后台进程。
 - session 通过 `run/daemon.sock` 连接 daemon；`run/` 只有所有者能访问。
 - 后台 agent 上下文用完后会换成新 session 继续；回复它之前发的消息会跟到新 session（从 Claude Code 的 `~/.claude/daemon/roster.json` 查）。
+- 在已开着的 Claude Code 里用 `/resume` 接回的 session，也能收到对它之前所发消息的回复；`/resume` 不重启 MCP server，所以 `bin/im-relay` 从 Claude Code 的 `~/.claude/sessions/` 读出自己当前服务的 session。
 - 回复或私信里带的文件、图片会存到 `run/files/`，agent 收到的文字后面会多出 `(Attachment: <路径>)`；保留时长与消息记录相同。
 - 过去 24 小时和 7 天各项功能的使用次数：Slack 里看 bot 的 Home 页，Telegram 里给 bot 发 `/home`。
 - `run/relay.db` 记录每条消息是哪个 session 发的，保留 `REMEMBER_MESSAGES_DAYS` 天。

@@ -6,6 +6,22 @@ import * as path from 'path';
 // out of context goes on as a new session, launched from the old session's
 // transcript; the roster records which.
 const ROSTER_FILE = path.join(os.homedir(), '.claude', 'daemon', 'roster.json');
+// Claude Code keeps a record of each of its running processes here, naming
+// the session the process carries now.
+const SESSIONS_DIR = path.join(os.homedir(), '.claude', 'sessions');
+
+// The session the Claude Code process `pid`, listening at `inbox`, carries
+// now: /resume switches a running Claude Code to another session without
+// restarting its MCP servers. Undefined if there is no such record.
+export function carriedSession(pid: number, inbox: string, sessionsDir = SESSIONS_DIR): string | undefined {
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(sessionsDir, `${pid}.json`), 'utf8'));
+    if (record.messagingSocketPath === inbox && typeof record.sessionId === 'string') return record.sessionId;
+  } catch {
+    // Not run by Claude Code, or by one that keeps no such record.
+  }
+  return undefined;
+}
 
 // The session now carrying on the work `session` was doing: `session` itself
 // unless a background agent continued it, possibly more than once.

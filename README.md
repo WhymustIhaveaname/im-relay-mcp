@@ -223,6 +223,10 @@ open Socket Mode connections, so per-session connections would lose replies.
 - A background agent that runs out of context goes on as a new session;
   replies to its earlier messages follow it there (looked up in Claude Code's
   `~/.claude/daemon/roster.json`).
+- A session brought back with `/resume` in a running Claude Code gets
+  replies to its earlier messages; `/resume` keeps the MCP servers running,
+  so `bin/im-relay` reads the session it serves now from Claude Code's
+  `~/.claude/sessions/`.
 - Files and pictures that come with a reply or a direct message are saved in
   `run/files/`, and the agent gets `(Attachment: <path>)` lines after the text;
   they are kept as long as messages are remembered.
