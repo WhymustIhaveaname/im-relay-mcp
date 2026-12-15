@@ -50,7 +50,10 @@ const tools = (limits: Limits) => [
       properties: {
         message: {
           type: 'string',
-          description: `The message to report to Your Majesty (max ${limits.maxMessageChars} characters)`,
+          description:
+            `The message to report to Your Majesty (max ${limits.maxMessageChars} characters). Keep it compact; ` +
+            `${limits.maxMessageChars} is plenty. Do not split one into several messages: Your Majesty does not ` +
+            'want to be bothered.',
         },
       },
       required: ['message'],

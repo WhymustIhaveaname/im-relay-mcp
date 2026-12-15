@@ -324,7 +324,7 @@ test("a project's flags override the size limits, in the checks and in the tool 
   assert.match(text(await relay.handle(call(3, 'send_file', { filePath: __filename }), s, alive())), /over the limit of 0 MB$/);
   const listed = await relay.handle({ jsonrpc: '2.0', id: 4, method: 'tools/list' }, s, alive());
   const described = JSON.stringify(listed.response.result.tools);
-  assert.match(described, /max 10 characters/);
+  assert.match(described, /max 10 characters\)\. Keep it compact; 10 is plenty/);
   assert.match(described, /max 3 characters/);
   assert.match(described, /max 0 MB/);
   const bad = await relay.handle({ jsonrpc: '2.0', id: 5, method: 'tools/list' }, { ...session('a'), flags: { '--max-file-mb': 'big' } }, alive());
