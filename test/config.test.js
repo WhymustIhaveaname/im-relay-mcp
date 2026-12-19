@@ -25,6 +25,12 @@ test('limits default to unlimited petitions and a 24h timeout', () => {
   assert.throws(() => parseConfig({ MAX_PENDING_PETITIONS_PER_SESSION: '-1' }));
 });
 
+test('hiding the tools from claude -p is off unless turned on', () => {
+  assert.equal(parseConfig({}).hideFromPrintMode, false);
+  assert.equal(parseConfig({ HIDE_FROM_PRINT_MODE: 'on' }).hideFromPrintMode, true);
+  assert.throws(() => parseConfig({ HIDE_FROM_PRINT_MODE: 'yes' }), /HIDE_FROM_PRINT_MODE must be "on" or "off"/);
+});
+
 test('Slack needs both tokens', () => {
   assert.throws(() => parseConfig({ SLACK_BOT_TOKEN: 'xoxb-1' }), /needs both/);
 });

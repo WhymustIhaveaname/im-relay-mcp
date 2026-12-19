@@ -169,6 +169,8 @@ Socket Mode 不需要公网 URL。
 
 汇报、提问、文件都算消息。
 
+用 `claude -p` 跑的 session 是脚本或别的 agent 起的，不是你开的。`.env` 里设 `HIDE_FROM_PRINT_MODE=on` 后，这些 session 拿不到任何工具，worker 就没法越过它的 coordinator 直接找你；项目参数 `--hide-from-print-mode on|off` 覆盖它。默认关。
+
 ## 运行方式
 
 每个 agent session 各自启动一个 `bin/im-relay`，由它把请求转给共享的 daemon；daemon 没在运行时会自动拉起。只有 daemon 与 bot 通信：Telegram 每个 bot token 只允许一个轮询者，Slack 会把事件分散到所有打开的 Socket Mode 连接上，若每个 session 各连一条，回复就会丢失。

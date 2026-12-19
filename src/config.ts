@@ -26,6 +26,11 @@ export const LIMITS = {
 
 export type Limits = Record<keyof typeof LIMITS, number>;
 
+// Sessions run with `claude -p` are started by a script or by another agent,
+// not by Your Majesty. Turned on, this hides the tools from them; a project's
+// flag overrides .env's setting.
+export const HIDE_FROM_PRINT_MODE = { env: 'HIDE_FROM_PRINT_MODE', flag: '--hide-from-print-mode' } as const;
+
 // Reads every limit with `read(its definition)`, falling back to `base`.
 export function readLimits(read: (limit: (typeof LIMITS)[keyof Limits]) => string | undefined, base?: Limits): Limits {
   return Object.fromEntries(
@@ -46,6 +51,8 @@ export interface Config {
   rememberMessagesDays: number;
   // Defaults for every session; a project's flags override them.
   limits: Limits;
+  // Off by default; a project's flag overrides it.
+  hideFromPrintMode: boolean;
   // Direct-message chats ("platform:chat") and the role whose session takes
   // what is said in them.
   dmRoutes: Map<string, string>;
@@ -63,6 +70,7 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     // How long replies to a sent message still reach the session that sent it.
     rememberMessagesDays: parseCount('REMEMBER_MESSAGES_DAYS', get('REMEMBER_MESSAGES_DAYS'), 7),
     limits: readLimits(limit => get(limit.env)),
+    hideFromPrintMode: parseSwitch(HIDE_FROM_PRINT_MODE.env, get(HIDE_FROM_PRINT_MODE.env), false),
     dmRoutes: parseRoutes(get('DM_ROUTES')),
   };
   if (Boolean(config.slackBotToken) !== Boolean(config.slackAppToken)) {
@@ -115,6 +123,12 @@ export function parseCount(name: string, raw: string | undefined, fallback: numb
   if (!raw) return fallback;
   if (!/^\d+$/.test(raw)) throw new Error(`${name} must be a nonnegative integer, not "${raw}"`);
   return Number(raw);
+}
+
+export function parseSwitch(name: string, raw: string | undefined, fallback: boolean): boolean {
+  if (!raw) return fallback;
+  if (raw !== 'on' && raw !== 'off') throw new Error(`${name} must be "on" or "off", not "${raw}"`);
+  return raw === 'on';
 }
 
 export function parseDestination(raw: string): Destination {

@@ -10,6 +10,21 @@ const ROSTER_FILE = path.join(os.homedir(), '.claude', 'daemon', 'roster.json');
 // the session the process carries now.
 const SESSIONS_DIR = path.join(os.homedir(), '.claude', 'sessions');
 
+// Whether the Claude Code process `pid` runs in print mode (`claude -p`), as
+// its arguments say. Neither CLAUDE_CODE_ENTRYPOINT nor Claude Code's record
+// can tell: a `claude -p` started from another session's shell inherits that
+// session's entrypoint.
+export function inPrintMode(pid: number, procDir = '/proc'): boolean {
+  let args: string[];
+  try {
+    args = fs.readFileSync(path.join(procDir, String(pid), 'cmdline'), 'utf8').split('\0').slice(1);
+  } catch {
+    return false;
+  }
+  const options = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
+  return options.some(arg => arg === '-p' || arg === '--print');
+}
+
 // The session the Claude Code process `pid`, listening at `inbox`, carries
 // now: /resume switches a running Claude Code to another session without
 // restarting its MCP servers. Undefined if there is no such record.

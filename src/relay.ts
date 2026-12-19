@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Limits, Platform, parseDestination, readLimits } from './config';
+import { HIDE_FROM_PRINT_MODE, Limits, Platform, parseDestination, parseSwitch, readLimits } from './config';
 import { PetitionAborted, Petitions } from './petitions';
 import { currentSession } from './lineage';
 import type { Store } from './store';
@@ -32,6 +32,8 @@ export interface Session {
   flags?: Record<string, string>;
   // The role the session was started with (IM_RELAY_ROLE), for DM_ROUTES.
   role?: string;
+  // Whether its Claude Code runs in print mode (`claude -p`).
+  printMode?: boolean;
 }
 
 export interface Outcome {
@@ -128,6 +130,7 @@ export class Relay {
   private readonly inboxWaitMs: number;
   private readonly confirmWaitMs: number;
   private readonly limits: Limits;
+  private readonly hideFromPrintMode: boolean;
   private readonly dmRoutes: Map<string, string>;
   // The session that last registered each role.
   private readonly roles = new Map<string, string>();
@@ -141,6 +144,7 @@ export class Relay {
       petitionTimeoutMs: number;
       store: Store;
       limits: Limits;
+      hideFromPrintMode?: boolean;
       dmRoutes?: Map<string, string>;
       inboxWaitMs?: number;
       confirmWaitMs?: number;
@@ -151,6 +155,7 @@ export class Relay {
     this.inboxWaitMs = options.inboxWaitMs ?? INBOX_WAIT_MS;
     this.confirmWaitMs = options.confirmWaitMs ?? CONFIRM_WAIT_MS;
     this.limits = options.limits;
+    this.hideFromPrintMode = options.hideFromPrintMode ?? false;
     this.dmRoutes = options.dmRoutes ?? new Map();
   }
 
@@ -268,7 +273,7 @@ export class Relay {
         return respond({});
       case 'tools/list':
         // A bad project setting shows up when a tool is used; list the defaults meanwhile.
-        return respond({ tools: tools(this.limitsOrDefaults(session)) });
+        return respond({ tools: this.hiddenOrDefault(session) ? [] : tools(this.limitsOrDefaults(session)) });
       case 'tools/call': {
         const cancelKey = `${session.id}:${request.id}`;
         const canceller = new AbortController();
@@ -297,6 +302,7 @@ export class Relay {
   }
 
   private async callTool(params: any, session: Session, signal: AbortSignal): Promise<ToolResult> {
+    if (this.hidden(session)) throw new Error('im-relay is turned off for sessions run with claude -p');
     const args = params?.arguments ?? {};
     // A session that was sent a direct message answers in that chat.
     const dest = this.store.dmChatOf(session.id) ?? parseDestination(session.to);
@@ -363,6 +369,21 @@ export class Relay {
       return this.limitsOf(session);
     } catch {
       return this.limits;
+    }
+  }
+
+  // Whether the tools are hidden from the session: only from a `claude -p`
+  // run, and only if its project's flag, or else .env, says so.
+  private hidden(session: Session): boolean {
+    const flag = HIDE_FROM_PRINT_MODE.flag;
+    return parseSwitch(flag, session.flags?.[flag], this.hideFromPrintMode) && session.printMode === true;
+  }
+
+  private hiddenOrDefault(session: Session): boolean {
+    try {
+      return this.hidden(session);
+    } catch {
+      return this.hidden({ ...session, flags: {} });
     }
   }
 

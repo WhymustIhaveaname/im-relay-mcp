@@ -10,8 +10,8 @@ import * as http from 'http';
 import * as net from 'net';
 import * as path from 'path';
 import * as readline from 'readline';
-import { LIMITS, LOG_FILE, PACKAGE_ROOT, SOCKET_FILE, loadConfig } from './config';
-import { carriedSession } from './lineage';
+import { HIDE_FROM_PRINT_MODE, LIMITS, LOG_FILE, PACKAGE_ROOT, SOCKET_FILE, loadConfig } from './config';
+import { carriedSession, inPrintMode } from './lineage';
 import { sleep } from './transport';
 
 const SPAWN_WAIT_MS = 10_000;
@@ -34,10 +34,17 @@ const sessionId = () => (inbox && carriedSession(process.ppid, inbox)) || starte
 const headers = {
   'Content-Type': 'application/json',
   'X-Relay-To': encodeURIComponent(to),
-  // The limits the project's .mcp.json sets; .env's apply to the rest.
+  // The settings the project's .mcp.json sets; .env's apply to the rest.
   'X-Relay-Flags': encodeURIComponent(
-    JSON.stringify(Object.fromEntries(Object.values(LIMITS).flatMap(({ flag: f }) => (flag(f) === undefined ? [] : [[f, flag(f)]])))),
+    JSON.stringify(
+      Object.fromEntries(
+        [...Object.values(LIMITS).map(limit => limit.flag), HIDE_FROM_PRINT_MODE.flag].flatMap(f =>
+          flag(f) === undefined ? [] : [[f, flag(f)]],
+        ),
+      ),
+    ),
   ),
+  'X-Relay-Print-Mode': inPrintMode(process.ppid) ? 'yes' : 'no',
   'X-Relay-Cwd': encodeURIComponent(process.cwd()),
   // The role this session plays, if any, for DM_ROUTES.
   'X-Relay-Role': encodeURIComponent(process.env.IM_RELAY_ROLE ?? ''),

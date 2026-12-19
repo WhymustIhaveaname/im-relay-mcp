@@ -208,6 +208,11 @@ default, and a project's flag in `.mcp.json` replaces both, e.g.
 
 Reports, petitions and files all count as messages.
 
+Sessions run with `claude -p` are started by a script or by another agent, not
+by you. With `HIDE_FROM_PRINT_MODE=on` in `.env` they get none of the tools, so
+a worker cannot go over its coordinator's head; a project's
+`--hide-from-print-mode on|off` overrides it. Off by default.
+
 ## How it runs
 
 Each agent session starts its own `bin/im-relay`, which forwards to one shared

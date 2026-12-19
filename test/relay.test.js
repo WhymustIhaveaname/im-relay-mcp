@@ -189,6 +189,26 @@ test('a bad project rate setting is reported on use', async () => {
   assert.equal(text(outcome), '--max-per-hour must be a nonnegative integer, not "lots"');
 });
 
+test('turned on, the setting hides the tools from sessions run with claude -p; a project flag overrides it', async () => {
+  const toolCount = async (relay, s) =>
+    (await relay.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, s, alive())).response.result.tools.length;
+  const worker = { ...session('w'), printMode: true };
+  const off = new Relay({ slack: new FakeTransport() }, limits());
+  assert.equal(await toolCount(off, worker), 3, 'off by default');
+  const slack = new FakeTransport();
+  const on = new Relay({ slack }, { ...limits(), hideFromPrintMode: true });
+  assert.equal(await toolCount(on, worker), 0);
+  assert.equal(await toolCount(on, { ...session('c'), printMode: false }), 3, 'sessions Your Majesty started keep them');
+  assert.match(text(await on.handle(call(1, 'report_to_majesty', { message: 'x' }), worker, alive())), /turned off/);
+  assert.deepEqual(slack.sent, []);
+  assert.equal(await toolCount(on, { ...worker, flags: { '--hide-from-print-mode': 'off' } }), 3);
+  assert.equal(await toolCount(off, { ...worker, flags: { '--hide-from-print-mode': 'on' } }), 0);
+  const bad = { ...worker, flags: { '--hide-from-print-mode': 'yes' } };
+  assert.equal(await toolCount(on, bad), 0, 'a bad flag lists as .env says');
+  assert.equal(text(await on.handle(call(2, 'report_to_majesty', { message: 'x' }), bad, alive())),
+    '--hide-from-print-mode must be "on" or "off", not "yes"');
+});
+
 test('a reply to any of our messages goes to the session that sent it', async () => {
   const slack = new FakeTransport();
   const relay = new Relay({ slack }, limits());
