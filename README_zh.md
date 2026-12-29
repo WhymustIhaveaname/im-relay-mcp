@@ -167,7 +167,7 @@ Socket Mode 不需要公网 URL。
 | caption 的字数 | 100 | `MAX_CAPTION_CHARS` | `--max-caption-chars` |
 | 文件大小（MB） | 50 | `MAX_FILE_MB` | `--max-file-mb` |
 
-汇报、提问、文件都算消息。
+汇报、提问、文件都算消息。发送失败的不算，可以马上重发；超时的可能已经送到，所以照样算。
 
 用 `claude -p` 跑的 session 是脚本或别的 agent 起的，不是你开的。`.env` 里设 `HIDE_FROM_PRINT_MODE=on` 后，这些 session 拿不到任何工具，worker 就没法越过它的 coordinator 直接找你；项目参数 `--hide-from-print-mode on|off` 覆盖它。默认关。
 

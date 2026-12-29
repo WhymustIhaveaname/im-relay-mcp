@@ -313,8 +313,8 @@ export class Relay {
       case 'report_to_majesty': {
         const message = requireText(args, 'message', limits.maxMessageChars);
         log(`${session.to}: report ${preview(message)}`);
-        const inReplyTo = this.countMessage(session);
-        this.store.record(dest.platform, dest.chat, await transport.send(dest.chat, message, inReplyTo), session.id);
+        const id = await this.counted(session, inReplyTo => transport.send(dest.chat, message, inReplyTo));
+        this.store.record(dest.platform, dest.chat, id, session.id);
         this.store.countEvent('report');
         return { text: REPORT_SENT };
       }
@@ -326,8 +326,7 @@ export class Relay {
           dest.platform,
           dest.chat,
           async () => {
-            this.countMessage(session);
-            const id = await transport.ask(dest.chat, question);
+            const id = await this.counted(session, () => transport.ask(dest.chat, question));
             this.store.record(dest.platform, dest.chat, id, session.id);
             this.store.countEvent('petition');
             return id;
@@ -348,8 +347,7 @@ export class Relay {
           throw new Error(`file is ${(size / 1e6).toFixed(1)} MB, over the limit of ${limits.maxFileMb} MB`);
         }
         log(`${session.to}: file ${filePath}`);
-        this.countMessage(session);
-        const id = await transport.sendFile(dest.chat, filePath, caption);
+        const id = await this.counted(session, () => transport.sendFile(dest.chat, filePath, caption));
         if (id) this.store.record(dest.platform, dest.chat, id, session.id);
         this.store.countEvent('file');
         return { text: 'File sent successfully' };
@@ -387,13 +385,27 @@ export class Relay {
     }
   }
 
+  // Sends one message, counted against the session's limits. It counts from
+  // before the send, so calls made at once cannot pass the limits together. A
+  // failed send is uncounted, so it can be retried at once; one that timed out
+  // may have gone out, so it stays counted.
+  private async counted<T>(session: Session, send: (inReplyTo?: Reply) => Promise<T>): Promise<T> {
+    const { inReplyTo, undo } = this.countMessage(session);
+    try {
+      return await send(inReplyTo);
+    } catch (err) {
+      if (!isTimeout(err)) undo();
+      throw err;
+    }
+  }
+
   // Accounts for one more message from the session. Each message must come
   // at least the minimum gap after the last one, and no more than the hourly
   // limit may go out in any hour; every message from Your Majesty delivered to
   // the session in that hour raises the limit by one. Returns the reply this
   // message follows, if it is the session's first message within the window
-  // after one; only a report uses it.
-  private countMessage(session: Session): Reply | undefined {
+  // after one (only a report uses it), and how to take it all back.
+  private countMessage(session: Session): { inReplyTo?: Reply; undo: () => void } {
     const { minIntervalS: minGapS, maxPerHour: perHour } = this.limitsOf(session);
     const now = Date.now();
     const lastHour = (times: number[] | undefined) => (times ?? []).filter(at => now - at < 3_600_000);
@@ -412,7 +424,17 @@ export class Relay {
     this.sentAt.set(session.id, [...sent, now]);
     const followed = this.lastHeard.get(session.id);
     this.lastHeard.delete(session.id);
-    return followed && now - followed.at < ANSWER_WINDOW_MS ? followed.reply : undefined;
+    return {
+      inReplyTo: followed && now - followed.at < ANSWER_WINDOW_MS ? followed.reply : undefined,
+      undo: () => {
+        const times = [...(this.sentAt.get(session.id) ?? [])];
+        const at = times.indexOf(now);
+        if (at >= 0) times.splice(at, 1);
+        this.sentAt.set(session.id, times);
+        // Unless a newer reply has come meanwhile, the next report follows this one.
+        if (followed && !this.lastHeard.has(session.id)) this.lastHeard.set(session.id, followed);
+      },
+    };
   }
 
   // Ends the handling of a reply that went to a session's inbox, or was

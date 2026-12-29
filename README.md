@@ -206,7 +206,9 @@ default, and a project's flag in `.mcp.json` replaces both, e.g.
 | Characters in a caption | 100 | `MAX_CAPTION_CHARS` | `--max-caption-chars` |
 | File size, MB | 50 | `MAX_FILE_MB` | `--max-file-mb` |
 
-Reports, petitions and files all count as messages.
+Reports, petitions and files all count as messages. One that failed to send does
+not count and can be retried at once; one that timed out may have arrived, so it
+counts.
 
 Sessions run with `claude -p` are started by a script or by another agent, not
 by you. With `HIDE_FROM_PRINT_MODE=on` in `.env` they get none of the tools, so

@@ -162,6 +162,30 @@ test('messages must be a minimum gap apart; the project setting overrides .env',
   assert.notEqual((await report(4, project)).response.result.isError, true);
 });
 
+test('a failed send does not count against the limits; one that timed out, or is still going out, does', async () => {
+  const slack = new FakeTransport();
+  const works = { send: slack.send, ask: slack.ask, sendFile: slack.sendFile };
+  const failWith = err => Object.keys(works).forEach(name => { slack[name] = async () => { throw err; }; });
+  const s = { ...session('a'), flags: { '--min-interval': '60', '--max-per-hour': '1' } };
+  const relay = new Relay({ slack }, limits());
+  const report = () => relay.handle(call(1, 'report_to_majesty', { message: 'x' }), s, alive());
+
+  failWith(new TypeError('fetch failed'));
+  assert.equal(text(await report()), 'fetch failed');
+  assert.equal(text(await relay.handle(call(2, 'petition_majesty', { question: 'q?' }), s, alive())), 'fetch failed');
+  assert.equal(text(await relay.handle(call(3, 'send_file', { filePath: __filename }), s, alive())), 'fetch failed');
+  Object.assign(slack, works);
+  const [first, second] = await Promise.all([report(), report()]);
+  assert.notEqual(first.response.result.isError, true, 'a retry goes out at once');
+  assert.match(text(second), /^too soon/, 'one still going out counts');
+
+  const other = new Relay({ slack }, limits());
+  failWith(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+  await other.handle(call(1, 'report_to_majesty', { message: 'x' }), s, alive());
+  Object.assign(slack, works);
+  assert.match(text(await other.handle(call(2, 'report_to_majesty', { message: 'x' }), s, alive())), /^too soon/);
+});
+
 test('an hourly limit applies to all kinds of messages, raised by each delivered message from Your Majesty', async () => {
   const slack = new FakeTransport();
   const relay = new Relay({ slack }, limits());
@@ -304,6 +328,19 @@ test("a report right after a reply goes where the reply was; only that one repor
   await relay.handle(call(2, 'report_to_majesty', { message: 'because' }), session('a'), alive());
   await relay.handle(call(3, 'report_to_majesty', { message: 'later news' }), session('a'), alive());
   assert.deepEqual(slack.sent.map(m => [m.text, m.inReplyTo]), [['done', undefined], ['because', 'r1'], ['later news', undefined]]);
+});
+
+test('a report that failed to go out leaves the place after the reply to its retry', async () => {
+  const slack = new FakeTransport();
+  const relay = new Relay({ slack }, limits());
+  await relay.handle(call(1, 'report_to_majesty', { message: 'done' }), session('a'), alive());
+  await deliver(relay, 'm1', 'r1', 'why?');
+  const { send } = slack;
+  slack.send = async () => { throw new TypeError('fetch failed'); };
+  await relay.handle(call(2, 'report_to_majesty', { message: 'because' }), session('a'), alive());
+  slack.send = send;
+  await relay.handle(call(3, 'report_to_majesty', { message: 'because' }), session('a'), alive());
+  assert.equal(slack.sent.at(-1).inReplyTo, 'r1');
 });
 
 test('if the next message is a petition or a file, no report follows the reply', async () => {
